@@ -1,5 +1,7 @@
 # SST Connect
 
+**Hosted app:** [SST Connect private workspace](https://sst-connect-workspace.it-2-8261.chatgpt.site). Deployment is verified; Site access is currently owner-only. Hosted source is maintained separately in `../sst-connect-hosted`. Hosted sign-in uses ChatGPT, not the local access links or PW Google SSO. See [deployment status](docs/deployment.md) for the data-transfer approval boundary.
+
 Local workspace for PW Student Support Team: a source-backed read-only directory and admin-published issues with per-user notifications. The broader product proposal remains a stakeholder-review draft.
 
 ## Run
@@ -49,4 +51,4 @@ Node 20.20.0 was used for JavaScript verification; Node is not required to run t
 - [Local pilot review checklist](docs/pilot-review.md)
 - [Admin issues, notifications and local user access](docs/announcements.md)
 
-Local repository: `C:\Users\nitya\Documents\PW Work\sst-connect`. No remote created: GitHub CLI is absent, no GitHub connector is exposed, and a destination owner was not specified. Nothing has been published.
+Local repository: `C:\Users\nitya\Documents\PW Work\sst-connect`. No GitHub remote was created. A separate private Sites source repository and hosted deployment now exist; the original local app/data remain intact.
