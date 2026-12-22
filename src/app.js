@@ -1,0 +1,160 @@
+import {filterRecords} from '/search.mjs';
+
+const $ = selector => document.querySelector(selector);
+const elements = {results: $('#results'), search: $('#search'), group: $('#group'), fill: $('#filled-by'), dialog: $('#details')};
+let directory = {forms: [], escalations: []};
+let state = 'loading';
+let selectedView = 'all';
+let opener;
+
+function node(tag, className, value) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (value !== undefined && value !== null) el.textContent = value;
+  return el;
+}
+
+function external(label, url, className = 'source-link') {
+  const el = node('a', className, label);
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) throw new Error('Unsafe URL');
+    el.href = parsed.href;
+    el.target = '_blank';
+    el.rel = 'noopener noreferrer';
+    el.setAttribute('aria-label', `${label} (opens in a new tab)`);
+    return el;
+  } catch {
+    return node('span', 'muted', 'Link unavailable');
+  }
+}
+
+function observed(value) {
+  if (!value || Number.isNaN(Date.parse(value))) return 'Not available';
+  return new Intl.DateTimeFormat('en-IN', {dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata'}).format(new Date(value)) + ' IST';
+}
+
+function sourceBlock(record) {
+  const wrap = node('div', 'source-block');
+  wrap.append(external(`${record.source.tab.trim()} · row ${record.source.row} ↗`, record.source.url),
+    node('small', '', `Observed ${observed(record.source.observedAt)}`));
+  return wrap;
+}
+
+function tag(value, extra = '') { return node('span', `tag ${extra}`, value); }
+
+function showDetails(record, button) {
+  opener = button;
+  const target = $('#detail-content');
+  target.replaceChildren();
+  const badges = node('div', 'badges');
+  badges.append(tag(record.group), tag(record.kind === 'form' ? `Filled by ${record.filledBy}` : 'Escalation directory', record.filledBy === 'Agent' ? 'agent' : ''));
+  const heading = node('h2', '', record.name); heading.id = 'details-title';
+  target.append(badges, heading);
+  if (record.kind === 'form') {
+    target.append(node('h3', '', 'When to use this form'), node('p', 'verbatim', record.purpose), external('Open original form ↗', record.url, 'primary-link'));
+    target.append(node('p', 'muted small', 'The link is listed in the source directory. Destination access has not been checked.'));
+    if (record.tracker?.title) {
+      target.append(node('h3', '', 'Related tracker'), node('p', '', record.tracker.title));
+      target.append(record.tracker.url ? external('Open related tracker ↗', record.tracker.url) : node('p', 'muted small', 'The source lists a tracker title without a link.'));
+    }
+  } else {
+    target.append(node('p', 'muted', 'Contacts appear as supplied in the directory. Names without email addresses have been kept as names.'));
+    const list = node('dl', 'contacts');
+    for (const contact of record.contacts) {
+      list.append(node('dt', '', contact.role), node('dd', 'verbatim', contact.value?.text || 'Not supplied'));
+    }
+    target.append(list);
+    if (record.notes?.length) {
+      target.append(node('h3', '', 'Additional source notes'));
+      record.notes.forEach(note => target.append(node('p', 'verbatim', note)));
+    }
+  }
+  target.append(node('h3', '', 'Source'), sourceBlock(record), node('p', 'muted small', `File last modified: ${observed(record.source.modifiedAt)}. This is not a record review date.`));
+  elements.dialog.showModal();
+}
+
+function card(record) {
+  const card = node('article', 'record');
+  const top = node('div', 'record-top');
+  const icon = node('div', `record-icon ${record.kind}`, record.kind === 'form' ? '▤' : '↗');
+  const badges = node('div', 'badges');
+  badges.append(tag(record.group), tag(record.kind === 'form' ? `Filled by ${record.filledBy}` : 'Contact directory', record.filledBy === 'Agent' ? 'agent' : ''));
+  top.append(icon, badges);
+  card.append(top, node('h3', '', record.name));
+  if (record.kind === 'form') {
+    card.append(node('p', 'description', record.purpose));
+  } else {
+    const available = record.contacts.filter(c => c.value);
+    const preview = available.slice(0, 2).map(c => `${c.role}: ${c.value.text}`).join('\n');
+    card.append(node('p', 'description contact-preview', preview));
+  }
+  card.append(sourceBlock(record));
+  const actions = node('div', 'actions');
+  const detail = node('button', 'secondary-button', record.kind === 'form' ? 'View instructions' : 'View contacts');
+  detail.type = 'button';
+  detail.setAttribute('aria-label', `${detail.textContent}: ${record.name}`);
+  detail.addEventListener('click', () => showDetails(record, detail));
+  actions.append(detail);
+  if (record.kind === 'form') actions.append(external('Open form ↗', record.url, 'open-form'));
+  card.append(actions);
+  return card;
+}
+
+function render() {
+  const records = selectedView === 'forms' ? directory.forms : selectedView === 'escalations' ? directory.escalations : [...directory.forms, ...directory.escalations];
+  const hits = filterRecords(records, {query: elements.search.value, group: elements.group.value, filledBy: elements.fill.value});
+  $('#result-count').textContent = state === 'available' ? `${hits.length} ${hits.length === 1 ? 'result' : 'results'}` : '';
+  $('#results-title').textContent = selectedView === 'forms' ? 'Support forms' : selectedView === 'escalations' ? 'Escalation contacts' : 'Directory';
+  elements.results.className = hits.length ? 'records' : '';
+  elements.results.replaceChildren();
+  if (hits.length && state === 'available') {
+    elements.results.append(...hits.map(card));
+  } else {
+    const messages = {
+      loading: ['Loading directory…', 'Reading the local source snapshot.'],
+      not_imported: ['Directory not available yet', 'No source records have been loaded in this preview.'],
+      unavailable: ['Directory could not be loaded', 'Please check the local preview and reload the page.'],
+      available: ['No matching results', 'Try a different search term or clear the filters.']
+    };
+    const [title, description] = messages[state] || messages.unavailable;
+    const empty = node('div', 'empty');
+    empty.append(node('div', 'empty-icon', '⌕'), node('h3', '', title), node('p', '', description));
+    elements.results.append(empty);
+  }
+}
+
+function navigate() {
+  selectedView = ['forms', 'escalations'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'all';
+  const config = {all: ['Find support', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.'],
+    forms: ['Forms directory', 'The right form. The right action.', 'Find the source instructions and see who needs to fill the form.'],
+    escalations: ['Escalation contacts', 'Find the right contact.', 'Look up category, product and e-commerce contact mappings.']}[selectedView];
+  ['#breadcrumb', '#page-title', '#page-description'].forEach((id, i) => $(id).textContent = config[i]);
+  document.querySelectorAll('[data-view]').forEach(a => { if (a.dataset.view === selectedView) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  elements.group.replaceChildren(new Option('All groups', ''));
+  const base = selectedView === 'forms' ? directory.forms : selectedView === 'escalations' ? directory.escalations : [...directory.forms, ...directory.escalations];
+  [...new Set(base.map(r => r.group))].sort().forEach(group => elements.group.add(new Option(group, group)));
+  elements.fill.value = '';
+  $('#fill-filter').hidden = selectedView === 'escalations';
+  render();
+}
+
+elements.search.addEventListener('input', render);
+elements.group.addEventListener('change', render);
+elements.fill.addEventListener('change', render);
+$('#clear').addEventListener('click', () => { elements.search.value = ''; elements.group.value = ''; elements.fill.value = ''; render(); elements.search.focus(); });
+$('#close-details').addEventListener('click', () => elements.dialog.close());
+elements.dialog.addEventListener('close', () => opener?.focus());
+document.addEventListener('keydown', event => { if (event.key === '/' && !elements.dialog.open && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); elements.search.focus(); } });
+window.addEventListener('hashchange', navigate);
+navigate();
+try {
+  const response = await fetch('/api/directory', {cache: 'no-store'});
+  if (!response.ok) throw new Error('Unavailable');
+  const payload = await response.json();
+  if (!Array.isArray(payload.forms) || !Array.isArray(payload.escalations)) throw new Error('Invalid directory');
+  directory = payload;
+  state = payload.state || 'available';
+  $('#observation').textContent = directory.observedAt ? `Source snapshot observed ${observed(directory.observedAt)}` : 'Source observation unavailable';
+} catch { state = 'unavailable'; }
+navigate();

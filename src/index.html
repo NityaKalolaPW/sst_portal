@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="SST Connect internal support directory — local preview">
+  <title>SST Connect | Support directory</title>
+  <link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to directory</a>
+<div class="shell">
+  <aside>
+    <a class="brand" href="#all"><span class="brand-mark">S</span><span>SST Connect<small>PHYSICS WALLAH</small></span></a>
+    <div class="nav-label">AGENT WORKSPACE</div>
+    <nav aria-label="Workspace">
+      <a href="#all" data-view="all"><span aria-hidden="true">⌕</span> Find support</a>
+      <a href="#forms" data-view="forms"><span aria-hidden="true">▤</span> Forms directory</a>
+      <a href="#escalations" data-view="escalations"><span aria-hidden="true">↗</span> Escalation contacts</a>
+    </nav>
+    <div class="side-footer"><span class="local-dot"></span> Local preview<p>Internal reference directory<br>Read-only access</p><div class="team"><span class="team-icon">PW</span><span>Student Support Team<small>Agent workspace</small></span></div></div>
+  </aside>
+  <div class="workspace">
+    <header><span>Workspace <span class="slash">/</span> <b id="breadcrumb">Find support</b></span><span class="internal">INTERNAL PW</span></header>
+    <main id="main" tabindex="-1">
+      <div class="intro"><div><div class="eyebrow">YOUR SUPPORT REFERENCE</div><h1 id="page-title">Find the right next step.</h1><p id="page-description">Look up a form or find an escalation contact, all in one place.</p></div><div class="read-only"><span aria-hidden="true">◈</span> Read-only directory</div></div>
+      <section class="search-panel" aria-label="Directory search">
+        <label for="search">What do you need help with?</label>
+        <div class="search-box"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Try batch shift, refund, NEET or delivery…" autocomplete="off" maxlength="200"><kbd aria-hidden="true">/</kbd></div>
+        <div class="filters"><label>Group<select id="group"><option value="">All groups</option></select></label><label id="fill-filter">Filled by<select id="filled-by"><option value="">Anyone</option><option>Agent</option><option>Student</option></select></label><button id="clear" class="text-button" type="button">Clear filters</button></div>
+      </section>
+      <div class="directory-note"><span aria-hidden="true">ⓘ</span><p>Use the source instructions when choosing a form. A listed contact is a directory reference; escalation timing is not defined here.</p></div>
+      <section aria-label="Search results"><div class="results-header"><h2 id="results-title">Directory</h2><span id="result-count" role="status" aria-live="polite"></span></div><div id="results"><div class="empty"><h3>Loading directory…</h3><p>Reading the local source snapshot.</p></div></div></section>
+      <footer><span id="observation">Source observation unavailable</span><span>Check the original source for later changes.</span></footer>
+    </main>
+  </div>
+</div>
+<dialog id="details" aria-labelledby="details-title"><div class="dialog-top"><span class="eyebrow">DIRECTORY REFERENCE</span><button id="close-details" type="button" aria-label="Close details">×</button></div><div id="detail-content"></div><div class="dialog-footer">Source instructions are provided for reference. The original form handles the request.</div></dialog>
+</body>
+</html>

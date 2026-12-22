@@ -1,0 +1,9 @@
+local/*
+!local/.gitkeep
+__pycache__/
+*.py[cod]
+.env
+node_modules/
+dist/
+.venv/
+artifacts/
