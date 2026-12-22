@@ -2,7 +2,7 @@
 
 This checklist is ready for an SST reviewer with a browser. The items below remain pending until a person performs them; automated test results do not constitute pilot acceptance.
 
-Start with the README commands and open http://127.0.0.1:8765. This preview uses the local source snapshot and has no shared publishing, SSO or live updates.
+Start with the README commands and open http://127.0.0.1:8765. The directory uses the local source snapshot. Admin issues are shared persistently among users of this same local server; PW SSO, remote hosting and external push/email are not configured.
 
 ## Agent lookup checks
 
@@ -37,3 +37,15 @@ Start with the README commands and open http://127.0.0.1:8765. This preview uses
 Record the search term, directory entry/source row, expected information and observed behavior. Keep student records, payment information and credentials out of feedback. Source-content corrections remain separate from application defects; the original sources are read-only during this review.
 
 Before planning a shared pilot, resolve the relevant questions in open-decisions.md: pilot scope/content versions, disputed contacts, and PW hosting/SSO/vendor access. This checklist creates no new policy, operational SLA or approval role.
+
+## Admin issue notifications
+
+Use separately provisioned local admin and agent access links from announcements.md, in distinct browser profiles. All items below require manual browser validation and remain pending.
+
+1. Admin sees Publish an issue; agent does not. Agent API calls attempting to publish must be rejected.
+2. Admin publishes a clearly labelled synthetic validation issue only in a disposable test workspace. Do not seed test incidents into the actual source workspace.
+3. Two agent sessions on the same server see the notice and badge within the visible-session refresh interval (10 seconds).
+4. One agent marks it read; only their badge clears. The other agent retains an unread notification.
+5. Close and reopen an agent session; history/read state remains. A user who was offline sees the update after returning.
+6. Search updates and filter unread; confirm badge still reflects total unread across all pages.
+7. Logout; issue content is cleared from view and publishing is unavailable. Reissue access for the same user ID and confirm read history remains.

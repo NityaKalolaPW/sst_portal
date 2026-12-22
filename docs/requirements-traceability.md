@@ -1,5 +1,20 @@
 # Requirements traceability
 
+## Confirmed user follow-up: admin issue broadcasts
+
+The user asked for admins to write issues and notify all other users, then delegated the choice of delivery and sensible additional work. This confirms the narrow slice below; it does not settle the remaining batch, policy, entitlement or deployment decisions. In-app delivery was selected to avoid external services. Observation: 2026-12-22T12:00:52.185Z.
+
+| ID | Requirement | Classification / status | Dependency / treatment | Completion evidence |
+| --- | --- | --- | --- | --- |
+| USER-ANN-01 | Admin writes and publishes an issue to all workspace users | Explicit user request; implemented locally | Title/details and optional source; immutable published history, no invented operational rules | src/announcements.py; server.py; src/announcements.js |
+| USER-ANN-02 | Other users receive in-app unread notifications | User delegated delivery choice; implemented locally | Visible app polls every 10 seconds/on focus; offline users see persistent history on return; same backend required | Two-recipient HTTP/store tests |
+| USER-ANN-03 | Read state belongs to each user | Supporting engineering behavior; implemented | Mark as read changes no other user's state; does not mean resolved/acknowledged | Read isolation and restart tests |
+| USER-ANN-04 | Admin publishing enforced on server | Supporting engineering behavior; implemented locally | Operator-provisioned accounts, one-time links, sessions; PW SSO/shared hosting remain open | Permission, role-spoof, expiry/replay/logout tests |
+| USER-ANN-05 | Search/unread filtering and older issue history | Supporting user-delegated improvement; implemented | Paginated history; badge counts total unread, independent of filters | Search, unread and pagination tests |
+| USER-ANN-06 | Retry/restart safety and source isolation | Supporting engineering behavior; implemented | Idempotent publishing; ignored SQLite store; source directory remains read-only | Retry, persistence, Host/Origin/body and static-isolation tests |
+
+## Original directory and broader proposal inventory
+
 Observed 2026-12-22T11:01:43.290Z. Readability is not stakeholder approval. “Implemented” describes local directory mechanics, not a complete approved SOP. The attached brief is reference material; its compatible guardrails informed engineering choices and did not authorize external actions.
 
 All broader inventory items, 16 forms, 43 response topics, tracker categories and 13 questions are retained. P0/P1 labels remain proposed.

@@ -1,6 +1,8 @@
 """Compile Python in memory, parse browser JS, exercise actual search module."""
 import base64
+from html.parser import HTMLParser
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -9,10 +11,29 @@ ROOT = Path(__file__).resolve().parents[1]
 for path in [ROOT / 'server.py', *ROOT.glob('src/*.py'), *ROOT.glob('scripts/*.py'), *ROOT.glob('tests/*.py')]:
     compile(path.read_text(encoding='utf-8'), str(path), 'exec')
 print('Python compilation: passed')
+
+
+class Markup(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = []
+
+    def handle_starttag(self, tag, attributes):
+        self.ids.extend(value for name, value in attributes if name == 'id')
+
+
+markup = Markup()
+markup.feed((ROOT / 'src/index.html').read_text(encoding='utf-8'))
+assert len(markup.ids) == len(set(markup.ids)), 'Duplicate HTML IDs'
+selectors = set()
+for path in ROOT.glob('src/*.js'):
+    selectors.update(re.findall(r'''\$\(['"]#([A-Za-z0-9_-]+)['"]\)''', path.read_text(encoding='utf-8')))
+assert not selectors - set(markup.ids), f'Missing HTML elements: {selectors - set(markup.ids)}'
+print('HTML IDs and JavaScript selector wiring: passed')
 node = shutil.which('node')
 if not node:
     raise SystemExit('Node is needed only for JavaScript verification; app runtime uses Python.')
-for path in [ROOT / 'src/app.js', ROOT / 'src/search.mjs']:
+for path in [*ROOT.glob('src/*.js'), *ROOT.glob('src/*.mjs')]:
     subprocess.run([node, '--input-type=module', '--check'], input=path.read_bytes(), check=True)
 module = base64.b64encode((ROOT / 'src/search.mjs').read_bytes()).decode()
 script = """

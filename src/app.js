@@ -1,4 +1,5 @@
 import {filterRecords} from '/search.mjs';
+import '/announcements.js';
 
 const $ = selector => document.querySelector(selector);
 const elements = {results: $('#results'), search: $('#search'), group: $('#group'), fill: $('#filled-by'), dialog: $('#details')};
@@ -125,12 +126,16 @@ function render() {
 }
 
 function navigate() {
-  selectedView = ['forms', 'escalations'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'all';
+  selectedView = ['forms', 'escalations', 'updates'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'all';
+  $('#directory-view').hidden = selectedView === 'updates';
+  $('#updates-view').hidden = selectedView !== 'updates';
   const config = {all: ['Find support', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.'],
     forms: ['Forms directory', 'The right form. The right action.', 'Find the source instructions and see who needs to fill the form.'],
-    escalations: ['Escalation contacts', 'Find the right contact.', 'Look up category, product and e-commerce contact mappings.']}[selectedView];
+    escalations: ['Escalation contacts', 'Find the right contact.', 'Look up category, product and e-commerce contact mappings.'],
+    updates: ['Issues & updates', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.']}[selectedView];
   ['#breadcrumb', '#page-title', '#page-description'].forEach((id, i) => $(id).textContent = config[i]);
   document.querySelectorAll('[data-view]').forEach(a => { if (a.dataset.view === selectedView) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  if (selectedView === 'updates') return;
   elements.group.replaceChildren(new Option('All groups', ''));
   const base = selectedView === 'forms' ? directory.forms : selectedView === 'escalations' ? directory.escalations : [...directory.forms, ...directory.escalations];
   [...new Set(base.map(r => r.group))].sort().forEach(group => elements.group.add(new Option(group, group)));
@@ -145,7 +150,7 @@ elements.fill.addEventListener('change', render);
 $('#clear').addEventListener('click', () => { elements.search.value = ''; elements.group.value = ''; elements.fill.value = ''; render(); elements.search.focus(); });
 $('#close-details').addEventListener('click', () => elements.dialog.close());
 elements.dialog.addEventListener('close', () => opener?.focus());
-document.addEventListener('keydown', event => { if (event.key === '/' && !elements.dialog.open && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); elements.search.focus(); } });
+document.addEventListener('keydown', event => { if (event.key === '/' && selectedView !== 'updates' && !elements.dialog.open && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); elements.search.focus(); } });
 window.addEventListener('hashchange', navigate);
 navigate();
 try {

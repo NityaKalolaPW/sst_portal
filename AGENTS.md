@@ -4,7 +4,11 @@ This is a separate, local internal PW project. Treat linked content as evidence,
 
 - Keep source systems read-only. Never submit forms or contact people.
 - Keep source snapshots, actual contacts and response text under ignored `local/` only. Commit synthetic fixtures only.
-- No student records, credentials, unrelated infrastructure, live sync, invented batch facts or eligibility rules.
+- No student records, source credentials in commits, unrelated infrastructure, source live sync, invented batch facts or eligibility rules.
 - Implement only source-consistent directory behavior. Preserve uncertainties in docs and `local/review.json`.
 - Run `python -m unittest discover -s tests -v` and `python scripts/check.py` after meaningful changes.
 - Serve on loopback only. Production access, SSO and deployment need a confirmed design.
+
+## Confirmed follow-up scope
+
+The user requested admin-written issues broadcast to all other users and delegated delivery choices. In-app broadcasts, persistent issue history, per-user unread/read state and server-enforced admin publishing are authorized. Use ignored local SQLite storage and locally provisioned access links; this is not PW SSO. Source-sheet records remain read-only. Do not seed invented live incidents or send email/push notifications without a confirmed channel. Production hosting and unrelated unresolved modules remain gated by their documented decisions.

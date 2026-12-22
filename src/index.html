@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="SST Connect internal support directory — local preview">
-  <title>SST Connect | Support directory</title>
+  <meta name="description" content="SST Connect internal support directory and team issue updates — local preview">
+  <title>SST Connect | Agent workspace</title>
   <link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -17,12 +17,28 @@
       <a href="#all" data-view="all"><span aria-hidden="true">⌕</span> Find support</a>
       <a href="#forms" data-view="forms"><span aria-hidden="true">▤</span> Forms directory</a>
       <a href="#escalations" data-view="escalations"><span aria-hidden="true">↗</span> Escalation contacts</a>
+      <a href="#updates" data-view="updates"><span aria-hidden="true">◉</span> Issues &amp; updates</a>
     </nav>
-    <div class="side-footer"><span class="local-dot"></span> Local preview<p>Internal reference directory<br>Read-only access</p><div class="team"><span class="team-icon">PW</span><span>Student Support Team<small>Agent workspace</small></span></div></div>
+    <div class="side-footer"><span class="local-dot"></span> Local preview<p>Source directory &amp; team updates</p><div class="team"><span class="team-icon">PW</span><span>Student Support Team<small>Agent workspace</small></span></div></div>
   </aside>
   <div class="workspace">
-    <header><span>Workspace <span class="slash">/</span> <b id="breadcrumb">Find support</b></span><span class="internal">INTERNAL PW</span></header>
+    <header><span>Workspace <span class="slash">/</span> <b id="breadcrumb">Find support</b></span><div class="header-actions"><a id="notification-link" href="#updates">Notifications <span id="unread-badge" hidden>0</span></a><span id="signed-in-name" hidden></span><button id="sign-out" class="secondary-button" type="button" hidden>Sign out</button><span class="internal">INTERNAL PW</span></div></header>
     <main id="main" tabindex="-1">
+      <section id="updates-view" aria-labelledby="updates-title" hidden>
+        <div class="intro"><div><div class="eyebrow">TEAM ANNOUNCEMENTS</div><h1 id="updates-title">Issues &amp; updates</h1><p>Updates published by your workspace administrators.</p></div></div>
+        <div id="access-message" class="directory-note"><p>Open your private workspace access link to sign in. Your workspace administrator can provide one.</p></div>
+        <div id="issue-live" class="update-status" role="status" aria-live="polite"></div>
+        <form id="publish-issue" class="search-panel" hidden>
+          <h2>Publish an issue</h2><p class="muted small">Publishing makes this update available to every user in this workspace and adds it to their unread notifications.</p>
+          <fieldset id="issue-fields"><label for="issue-title">Issue title</label><input id="issue-title" name="title" maxlength="160" required autocomplete="off" placeholder="A short, clear description of the issue">
+          <label for="issue-body">Details for the team</label><textarea id="issue-body" name="body" maxlength="10000" rows="5" required placeholder="Explain the issue and what agents should know."></textarea>
+          <label for="issue-source">Source link <span class="muted">(optional)</span></label><input id="issue-source" name="source" type="url" maxlength="2048" placeholder="https://…">
+          <button id="publish-button" class="publish-button" type="submit">Publish &amp; notify everyone</button></fieldset>
+          <p id="publish-status" role="status" aria-live="polite"></p>
+        </form>
+        <div id="issue-feed-section" hidden><div class="results-header"><h2>Published updates</h2><button id="refresh-issues" class="secondary-button" type="button">Refresh</button></div><div class="issue-filters"><label for="issue-search">Search updates<input id="issue-search" type="search" maxlength="200" placeholder="Search issue titles and details…"></label><label class="unread-filter"><input id="only-unread" type="checkbox"> Unread only</label></div><div id="issue-feed"></div><div class="issue-pagination"><button id="latest-issues" class="secondary-button" type="button" hidden>Latest updates</button><button id="older-issues" class="secondary-button" type="button" hidden>Older updates</button></div></div>
+      </section>
+      <div id="directory-view">
       <div class="intro"><div><div class="eyebrow">YOUR SUPPORT REFERENCE</div><h1 id="page-title">Find the right next step.</h1><p id="page-description">Look up a form or find an escalation contact, all in one place.</p></div><div class="read-only"><span aria-hidden="true">◈</span> Read-only directory</div></div>
       <section class="search-panel" aria-label="Directory search">
         <label for="search">What do you need help with?</label>
@@ -32,6 +48,7 @@
       <div class="directory-note"><span aria-hidden="true">ⓘ</span><p>Use the source instructions when choosing a form. A listed contact is a directory reference; escalation timing is not defined here.</p></div>
       <section aria-label="Search results"><div class="results-header"><h2 id="results-title">Directory</h2><span id="result-count" role="status" aria-live="polite"></span></div><div id="results"><div class="empty"><h3>Loading directory…</h3><p>Reading the local source snapshot.</p></div></div></section>
       <footer><span id="observation">Source observation unavailable</span><span>Check the original source for later changes.</span></footer>
+      </div>
     </main>
   </div>
 </div>

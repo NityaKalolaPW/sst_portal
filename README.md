@@ -1,10 +1,10 @@
 # SST Connect
 
-Local read-only directory for PW Student Support Team, using the supplied prototype for visual reference and the linked sheets for evidence. The broader product proposal remains a stakeholder-review draft.
+Local workspace for PW Student Support Team: a source-backed read-only directory and admin-published issues with per-user notifications. The broader product proposal remains a stakeholder-review draft.
 
 ## Run
 
-Python 3.11+ is the only runtime dependency. No package installation, database, API key or paid service is needed.
+Python 3.11+ is the only runtime dependency. SQLite is included with Python for local announcements and sessions; no package installation, separate database service, API key or paid service is needed.
 
 ```powershell
 cd "C:\Users\nitya\Documents\PW Work\sst-connect"
@@ -20,6 +20,7 @@ Open [local preview](http://127.0.0.1:8765). The preview was started in this ses
 - 71 source-consistent escalation entries across academic categories, languages, boards, products, Tech and ECOM. Four ambiguous rows held for review.
 - Search over names, purposes, contacts and notes; group/fill-by filters; original source tab/row links, observation timestamps and keyboard-friendly details.
 - Source snapshots, real contacts and all 43 response topics stay in ignored local files. Response publication is deferred.
+- Admin issue publishing, persistent shared issue history, individual read/unread notifications, issue search and unread filtering. Publishing is protected by server-side admin roles; see [access setup and notification behavior](docs/announcements.md).
 
 Source-consistent means consistent with the read directory, not business approval. Form/tracker destination access was not independently tested. This is a snapshot, not live sync.
 
@@ -46,5 +47,6 @@ Node 20.20.0 was used for JavaScript verification; Node is not required to run t
 - [Original questions and decisions needed](docs/open-decisions.md)
 - [Implementation plan and engineering choices](docs/implementation-plan.md)
 - [Local pilot review checklist](docs/pilot-review.md)
+- [Admin issues, notifications and local user access](docs/announcements.md)
 
 Local repository: `C:\Users\nitya\Documents\PW Work\sst-connect`. No remote created: GitHub CLI is absent, no GitHub connector is exposed, and a destination owner was not specified. Nothing has been published.

@@ -1,12 +1,15 @@
-"""Loopback-only read-only preview. Explicit routes; local/ is never a static directory."""
+"""Loopback preview with read-only source directory and authenticated issue notices."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import argparse
 import json
+from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
-from urllib.parse import urlsplit
+import sqlite3
+from urllib.parse import urlsplit, parse_qs
+from src.announcements import AnnouncementStore, AccessError
 
 ROOT = Path(__file__).resolve().parent
-STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/search.mjs': ('search.mjs', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/announcements.js': ('announcements.js', 'text/javascript'), '/search.mjs': ('search.mjs', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
 
 
 def read_directory(path):
@@ -43,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass  # Do not log queries or directory content.
 
-    def reply(self, code, payload, content_type='text/plain', head=False):
+    def reply(self, code, payload, content_type='text/plain', head=False, cookie=None):
         self.send_response(code)
         for key, value in {'Content-Type': content_type + '; charset=utf-8', 'Content-Length': str(len(payload)),
                            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -51,6 +54,8 @@ class Handler(BaseHTTPRequestHandler):
                            'X-Frame-Options': 'DENY',
                            'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}.items():
             self.send_header(key, value)
+        if cookie:
+            self.send_header('Set-Cookie', cookie)
         self.end_headers()
         if not head:
             self.wfile.write(payload)
@@ -58,10 +63,36 @@ class Handler(BaseHTTPRequestHandler):
     def allowed_host(self):
         return self.headers.get('Host', '') == f'127.0.0.1:{self.server.server_port}'
 
+    def session_token(self):
+        try:
+            cookies = SimpleCookie(self.headers.get('Cookie', ''))
+            return cookies['sst_session'].value if 'sst_session' in cookies else None
+        except CookieError:
+            return None
+
+    def json_reply(self, code, data, head=False, cookie=None):
+        return self.reply(code, json.dumps(data, ensure_ascii=False).encode('utf-8'), 'application/json', head, cookie)
+
     def do_GET(self, head=False):
         if not self.allowed_host():
             return self.reply(403, b'Loopback Host required', head=head)
         path = urlsplit(self.path).path
+        if path in ('/api/session', '/api/issues'):
+            try:
+                store = self.server.issue_store
+                token = self.session_token()
+                if path == '/api/session':
+                    return self.json_reply(200, {'user': store.user(token)}, head)
+                query = parse_qs(urlsplit(self.path).query)
+                cursor = query.get('before', [None])[0]
+                return self.json_reply(200, store.feed(token, int(cursor) if cursor else None,
+                    query.get('q', [''])[0], query.get('unread', ['0'])[0] == '1'), head)
+            except AccessError as error:
+                return self.json_reply(401, {'error': str(error)}, head)
+            except (ValueError, OverflowError):
+                return self.json_reply(400, {'error': 'Invalid page cursor'}, head)
+            except (sqlite3.Error, OSError):
+                return self.json_reply(503, {'error': 'Issue storage is unavailable'}, head)
         if path == '/api/directory':
             try:
                 data = read_directory(ROOT / 'local/directory.json')
@@ -77,9 +108,52 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET(True)
 
     def do_POST(self):
-        self.reply(405, b'Read-only preview')
+        path = urlsplit(self.path).path
+        if not self.allowed_host():
+            return self.json_reply(403, {'error': 'Loopback Host required'})
+        if path not in ('/api/access', '/api/logout', '/api/issues', '/api/issues/read'):
+            return self.reply(405, b'Source directory is read-only')
+        expected_origin = f'http://127.0.0.1:{self.server.server_port}'
+        if self.headers.get('Origin') not in (None, expected_origin) or self.headers.get('X-SST-Request') != '1':
+            return self.json_reply(403, {'error': 'Same-origin application request required'})
+        if self.headers.get('Content-Type', '').split(';')[0].strip() != 'application/json':
+            return self.json_reply(415, {'error': 'JSON request required'})
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 65536:
+                return self.json_reply(413, {'error': 'Request body is missing or too large'})
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ValueError('JSON object required')
+            store = self.server.issue_store
+            token = self.session_token()
+            if path == '/api/access':
+                session = store.redeem(payload.get('token'))
+                return self.json_reply(200, {'user': store.user(session)}, cookie=f'sst_session={session}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200')
+            if path == '/api/logout':
+                store.logout(token)
+                return self.json_reply(200, {'ok': True}, cookie='sst_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
+            user = store.user(token)
+            if not user:
+                return self.json_reply(401, {'error': 'Sign in to continue'})
+            if path == '/api/issues':
+                if user['role'] != 'admin':
+                    return self.json_reply(403, {'error': 'Only an administrator can publish issues'})
+                issue = store.publish(token, payload.get('title'), payload.get('body'), payload.get('sourceUrl'), payload.get('requestKey'))
+                return self.json_reply(201, {'id': issue})
+            store.mark_read(token, payload.get('issueId'))
+            return self.json_reply(200, {'ok': True})
+        except AccessError as error:
+            return self.json_reply(401, {'error': str(error)})
+        except (ValueError, UnicodeDecodeError) as error:
+            return self.json_reply(400, {'error': str(error) if not isinstance(error, json.JSONDecodeError) else 'Invalid JSON request'})
+        except (sqlite3.Error, OSError):
+            return self.json_reply(503, {'error': 'Issue storage is unavailable; retry later'})
 
-    do_PUT = do_PATCH = do_DELETE = do_POST
+    def reject_write(self):
+        self.reply(405, b'Method not supported')
+
+    do_PUT = do_PATCH = do_DELETE = reject_write
 
 
 def main():
@@ -87,6 +161,7 @@ def main():
     parser.add_argument('--port', type=int, default=8765)
     args = parser.parse_args()
     server = ThreadingHTTPServer(('127.0.0.1', args.port), Handler)
+    server.issue_store = AnnouncementStore(ROOT / 'local/announcements.sqlite3')
     print(f'SST Connect local preview: http://127.0.0.1:{server.server_port}', flush=True)
     try:
         server.serve_forever()

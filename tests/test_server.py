@@ -31,7 +31,7 @@ class ServerTests(unittest.TestCase):
         return result
 
     def test_static_and_security_headers(self):
-        for path in ['/', '/app.js', '/search.mjs', '/style.css']:
+        for path in ['/', '/app.js', '/announcements.js', '/search.mjs', '/style.css']:
             status, headers, _ = self.request(path)
             self.assertEqual(status, 200)
             self.assertEqual(headers['Cache-Control'], 'no-store')
@@ -39,7 +39,7 @@ class ServerTests(unittest.TestCase):
             self.assertNotIn('Access-Control-Allow-Origin', headers)
 
     def test_private_routes_and_traversal_not_served(self):
-        for path in ['/local/directory.json', '/local/review.json', '/local/source-snapshots.json', '/.git/config', '/../server.py', '/%2e%2e/server.py']:
+        for path in ['/local/directory.json', '/local/review.json', '/local/source-snapshots.json', '/local/announcements.sqlite3', '/local/admin-access.txt', '/.git/config', '/../server.py', '/%2e%2e/server.py']:
             self.assertEqual(self.request(path)[0], 404)
 
     def test_write_methods_and_dns_rebinding_host_rejected(self):

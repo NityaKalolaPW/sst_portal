@@ -27,3 +27,7 @@ The proposal remains a discussion draft. These questions are reproduced in curre
 5. Nominate pilot validators and acceptance criteria, including browser/keyboard checks (Q-13).
 
 No budget or PW-account-availability questions added. None of these decisions blocked the local directory mechanics.
+
+## Recorded follow-up direction
+
+The user subsequently requested admin-authored issue broadcasts to other users and delegated delivery choices and sensible additional work. The implemented slice is persistent in-app notices, admin-only publishing, per-user unread/read state, issue search and history. This provides a partial implementation direction for incident publishing/access; it does not supply named content owners, source precedence, acknowledgement/expiry/closure rules, escalation timings, PW identity settings or shared hosting. The original 13 questions above remain unchanged.

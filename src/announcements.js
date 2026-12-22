@@ -1,0 +1,178 @@
+const $ = selector => document.querySelector(selector);
+let user = null;
+let cursor = null;
+let nextBefore = null;
+let generation = 0;
+let refreshing = false;
+let refreshQueued = false;
+let lastFeed = '';
+let lastUnread = null;
+let publication = null;
+let searchTimer;
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+async function api(path, payload) {
+  const options = {cache: 'no-store', credentials: 'same-origin'};
+  if (payload !== undefined) Object.assign(options, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-SST-Request': '1'}, body: JSON.stringify(payload)});
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(data.error || 'The request could not be completed. Please retry.');
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function setUser(next) {
+  user = next;
+  generation += 1;
+  cursor = null;
+  nextBefore = null;
+  lastFeed = '';
+  lastUnread = null;
+  $('#publish-issue').hidden = user?.role !== 'admin';
+  $('#issue-feed-section').hidden = !user;
+  $('#access-message').hidden = Boolean(user);
+  $('#signed-in-name').hidden = !user;
+  $('#signed-in-name').textContent = user ? `${user.name} · ${user.role === 'admin' ? 'Admin' : 'Agent'}` : '';
+  $('#sign-out').hidden = !user;
+  $('#unread-badge').hidden = true;
+  $('#notification-link').setAttribute('aria-label', 'Notifications');
+  $('#issue-feed').replaceChildren();
+}
+
+function renderFeed(data) {
+  const signature = JSON.stringify(data.items);
+  nextBefore = data.nextBefore;
+  $('#older-issues').hidden = !nextBefore;
+  $('#latest-issues').hidden = cursor === null;
+  if (signature === lastFeed) return;
+  lastFeed = signature;
+  const container = $('#issue-feed');
+  container.replaceChildren();
+  if (!data.items.length) {
+    const empty = element('div', 'empty');
+    const filtered = $('#issue-search').value.trim() || $('#only-unread').checked;
+    empty.append(element('h3', '', filtered ? 'No matching updates' : cursor ? 'No older updates' : 'No issues published yet'), element('p', '', filtered ? 'Try another search or turn off the unread filter.' : 'Published issues will appear here.'));
+    container.append(empty);
+    return;
+  }
+  for (const issue of data.items) {
+    const card = element('article', `issue-card${issue.isRead ? '' : ' unread'}`);
+    const top = element('div', 'issue-card-top');
+    const when = new Intl.DateTimeFormat('en-IN', {dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata'}).format(new Date(issue.publishedAt));
+    top.append(element('small', 'muted', `${issue.authorName} · ${when} IST`), element('span', 'tag', issue.isOwn ? 'Published by you' : issue.isRead ? 'Read' : 'Unread'));
+    card.append(top, element('h3', '', issue.title), element('p', 'verbatim issue-body', issue.body));
+    if (issue.sourceUrl) {
+      const link = element('a', 'source-link', 'Open source ↗');
+      const url = new URL(issue.sourceUrl);
+      if (url.protocol === 'https:' && !url.username && !url.password) {
+        link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        link.setAttribute('aria-label', 'Open issue source (opens in a new tab)');
+        card.append(link);
+      }
+    }
+    if (!issue.isRead) {
+      const button = element('button', 'secondary-button mark-read', 'Mark as read');
+      button.type = 'button';
+      button.setAttribute('aria-label', `Mark as read: ${issue.title}`);
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try { await api('/api/issues/read', {issueId: issue.id}); await refresh(); }
+        catch (error) { $('#issue-live').textContent = error.message; button.disabled = false; }
+      });
+      card.append(button);
+    }
+    container.append(card);
+  }
+}
+
+async function refresh() {
+  if (!user) return;
+  if (refreshing) { refreshQueued = true; return; }
+  const version = generation;
+  const requestedCursor = cursor;
+  const query = $('#issue-search').value.trim();
+  const unreadOnly = $('#only-unread').checked;
+  const parameters = new URLSearchParams();
+  if (requestedCursor) parameters.set('before', requestedCursor);
+  if (query) parameters.set('q', query);
+  if (unreadOnly) parameters.set('unread', '1');
+  refreshing = true;
+  try {
+    const data = await api(`/api/issues?${parameters}`);
+    if (version !== generation || requestedCursor !== cursor || query !== $('#issue-search').value.trim() || unreadOnly !== $('#only-unread').checked) return;
+    const badge = $('#unread-badge');
+    badge.textContent = String(data.unreadCount);
+    badge.hidden = data.unreadCount === 0;
+    $('#notification-link').setAttribute('aria-label', `Notifications, ${data.unreadCount} unread`);
+    if (lastUnread !== data.unreadCount) $('#issue-live').textContent = data.unreadCount ? `${data.unreadCount} unread ${data.unreadCount === 1 ? 'update' : 'updates'}.` : 'You have no unread updates.';
+    lastUnread = data.unreadCount;
+    renderFeed(data);
+  } catch (error) {
+    if (version !== generation) return;
+    if (error.status === 401) setUser(null);
+    $('#issue-live').textContent = error.status === 401 ? 'Your session has ended. Open a new workspace access link to sign in.' : 'Updates could not be refreshed. Retrying when connected.';
+  } finally {
+    refreshing = false;
+    if (user && (refreshQueued || requestedCursor !== cursor || query !== $('#issue-search').value.trim() || unreadOnly !== $('#only-unread').checked)) { refreshQueued = false; refresh(); }
+  }
+}
+
+$('#publish-issue').addEventListener('submit', async event => {
+  event.preventDefault();
+  const content = {title: $('#issue-title').value.trim(), body: $('#issue-body').value.trim(), sourceUrl: $('#issue-source').value.trim() || null};
+  if (!content.title || !content.body) { $('#publish-status').textContent = 'Enter the issue title and details.'; return; }
+  const fingerprint = JSON.stringify(content);
+  if (publication?.fingerprint !== fingerprint) publication = {fingerprint, requestKey: crypto.randomUUID()};
+  $('#issue-fields').disabled = true;
+  $('#publish-button').textContent = 'Publishing…';
+  $('#publish-status').textContent = '';
+  try {
+    await api('/api/issues', {...content, requestKey: publication.requestKey});
+    $('#publish-issue').reset();
+    publication = null;
+    cursor = null;
+    $('#issue-search').value = '';
+    $('#only-unread').checked = false;
+    lastFeed = '';
+    $('#publish-status').textContent = 'Published. This update is available to all workspace users and appears in their unread notifications.';
+    await refresh();
+  } catch (error) {
+    $('#publish-status').textContent = error.status ? error.message : 'Publication could not be confirmed. Retry the same content; it will not create a duplicate.';
+  } finally {
+    $('#issue-fields').disabled = false;
+    $('#publish-button').textContent = 'Publish & notify everyone';
+  }
+});
+
+$('#sign-out').addEventListener('click', async () => {
+  try { await api('/api/logout', {}); setUser(null); $('#publish-issue').reset(); publication = null; $('#publish-status').textContent = ''; $('#issue-live').textContent = 'Signed out.'; }
+  catch (error) { $('#issue-live').textContent = error.message; }
+});
+$('#refresh-issues').addEventListener('click', refresh);
+$('#issue-search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { cursor = null; lastFeed = ''; refresh(); }, 200); });
+$('#only-unread').addEventListener('change', () => { cursor = null; lastFeed = ''; refresh(); });
+$('#older-issues').addEventListener('click', () => { if (!refreshing && nextBefore) { cursor = nextBefore; lastFeed = ''; refresh(); } });
+$('#latest-issues').addEventListener('click', () => { if (!refreshing) { cursor = null; lastFeed = ''; refresh(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+window.addEventListener('focus', refresh);
+setInterval(() => { if (!document.hidden) refresh(); }, 10000);
+
+const access = location.hash.startsWith('#access=') ? location.hash.slice(8) : null;
+if (access !== null) history.replaceState(null, '', '/#updates');
+try {
+  const session = access !== null ? await api('/api/access', {token: access}) : await api('/api/session');
+  setUser(session.user);
+  await refresh();
+} catch (error) {
+  setUser(null);
+  $('#issue-live').textContent = access !== null ? error.message : 'Issue sign-in is temporarily unavailable. The source directory remains accessible.';
+}

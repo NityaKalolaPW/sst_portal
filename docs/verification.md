@@ -16,7 +16,11 @@ Validated on 22 December 2026 with Python 3.11.9 and Node 20.20.0. The applicati
 
 - Visual, responsive browser and assistive-technology validation: browser inventory was empty and an attempt to create the in-app browser returned “Browser is not available: iab”. No claim of screenshot or end-to-end browser validation.
 - Destination access/behavior of external forms and trackers was not tested; the app opens the original URLs without submissions.
-- No production SSO, multi-user publishing, live sync, eligibility, operational workflow or shared deployment was tested or implemented.
+- Admin issue publishing and per-user notifications are now implemented and tested with separate synthetic users. No production PW SSO, external email/push delivery, source live-sync, eligibility or shared deployment was implemented.
 - No private remote: GitHub CLI missing; no GitHub connector exposed; destination owner unspecified. Local repository only.
 
 Reproduce automated checks using the README commands. Local source-derived comparison details are stored in ignored local/verification.json. No test writes to any source system. Follow-up browser inventory still returned no available browsers; use pilot-review.md for the outstanding manual acceptance checks.
+
+## Announcement follow-up
+
+26 Python tests now pass: the original 16 directory/server tests plus 10 announcement-store/HTTP tests. New checks cover two recipients, read isolation, persistent offline history, admin/agent permissions, role spoofing, one-time access and expiry, logout, identity-preserving access reissue, duplicate retry handling, search/unread pagination, source-link/input validation and same-origin request boundaries. Synthetic issues never enter the actual workspace database. All browser JavaScript modules pass syntax checks; source-directory matching tests remain green.
