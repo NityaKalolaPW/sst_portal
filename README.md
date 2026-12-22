@@ -45,5 +45,6 @@ Node 20.20.0 was used for JavaScript verification; Node is not required to run t
 - [Data-quality register](docs/data-quality-issues.md)
 - [Original questions and decisions needed](docs/open-decisions.md)
 - [Implementation plan and engineering choices](docs/implementation-plan.md)
+- [Local pilot review checklist](docs/pilot-review.md)
 
 Local repository: `C:\Users\nitya\Documents\PW Work\sst-connect`. No remote created: GitHub CLI is absent, no GitHub connector is exposed, and a destination owner was not specified. Nothing has been published.

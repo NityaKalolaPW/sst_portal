@@ -18,6 +18,7 @@ Use the supplied prototype for visual direction and source documents for evidenc
 - Browser ES modules keep this small directory dependency-free. Installed Node 20.20.0 checks JavaScript through stdin. The environment's npm launcher failed with EPERM; no dependency installation was needed. The app runtime does not need Node.
 - Explicit static routes never expose local files. Non-loopback Host headers, write methods, caching and CORS are rejected/disabled; restrictive CSP and safe text rendering protect this local preview. Shared hosting still requires confirmed identity and access controls.
 - Actual contacts/source data belong in ignored local/. Only consistent directory records are projected through the local API; raw exports and review variants have no app endpoint.
+- The API explicitly lists permitted fields at record, source, tracker and contact levels. Unexpected local fields are excluded. Escalation parsing uses only the exact visible current mapping tab; historical/helper/hidden tabs are ignored even if a future snapshot includes them.
 - Rebuild rather than append on import. IDs use sheet ID and source row; they are provenance locators, not guaranteed permanent identities after sheet row insertion. Outputs replace atomically per file.
 - Opening the original form is the whole portal action. No collection of student/financial/case fields; no submissions, emails, entitlement or access changes.
 - Source instructions are shown verbatim. No generated summaries of policy or synthetic records in the actual directory.

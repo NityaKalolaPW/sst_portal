@@ -60,7 +60,7 @@ class DirectoryTests(unittest.TestCase):
         self.assertEqual(link({'formattedValue': 'Click', 'textFormatRuns': [{'format': {'link': {'uri': 'https://example.com/a'}}}]}), 'https://example.com/a')
 
     def test_duplicates_are_all_quarantined_and_names_retained(self):
-        data = snapshot('Mapping', [[cell(x) for x in ['Category', 'Ops L1', 'Ops L2']],
+        data = snapshot('Categorywise Lead mapping', [[cell(x) for x in ['Category', 'Ops L1', 'Ops L2']],
             [cell(' Test exam '), cell('alpha@example.com')], [cell('test   exam'), cell('beta@example.com')],
             [cell('Other exam'), cell('Synthetic Person')]])
         result, review, _ = parse_escalations(data, OBSERVED)
@@ -70,7 +70,7 @@ class DirectoryTests(unittest.TestCase):
         self.assertEqual(result[0]['contacts'][0]['value']['text'], 'Synthetic Person')
 
     def test_headers_notes_responsibilities_and_placeholders(self):
-        data = snapshot('Mapping', [[cell(x) for x in ['Category', 'Ops L1', 'Ops L2', 'Ops L3']],
+        data = snapshot('Categorywise Lead mapping', [[cell(x) for x in ['Category', 'Ops L1', 'Ops L2', 'Ops L3']],
             [cell('Tech Product  Issue'), cell('L1'), cell('L2'), cell('L3')],
             [cell('Tech Product  Issue'), cell('alpha@example.com\nbeta@example.com'), cell('Synthetic Name')],
             [cell('Another category'), cell('alpha@example.com')],
@@ -86,6 +86,36 @@ class DirectoryTests(unittest.TestCase):
         self.assertIn('responsibility', result[2]['contacts'][0]['value']['text'])
         self.assertEqual(len(notes), 2)
         self.assertIsNone(contact_cell('NA'))
+
+    def test_escalation_import_ignores_history_helpers_and_hidden_tabs(self):
+        current = snapshot('Categorywise Lead mapping', [[cell('Category'), cell('Ops L1')],
+            [cell('Current exam'), cell('current@example.com')]])
+        history = snapshot('Historical Data', [[cell('Category'), cell('Ops L1')],
+            [cell('Old exam'), cell('old@example.com')]])['sheets'][0]
+        hidden = snapshot('Categorywise Lead mapping', [[cell('Category'), cell('Ops L1')],
+            [cell('Hidden exam'), cell('hidden@example.com')]])['sheets'][0]
+        hidden['properties']['hidden'] = True
+        current['sheets'] = [history, hidden, *current['sheets']]
+        result, review, notes = parse_escalations(current, OBSERVED)
+        self.assertEqual([record['name'] for record in result], ['Current exam'])
+        self.assertFalse(review)
+        self.assertFalse(notes)
+
+    def test_api_projection_excludes_unexpected_fields_at_every_level(self):
+        source = {'tab': 'Synthetic tab', 'row': 2, 'unexpected': 'PRIVATE TEST VALUE'}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'directory.json'
+            path.write_text(json.dumps({'observedAt': OBSERVED,
+                'forms': [{'status': 'source_consistent', 'name': 'Synthetic form', 'source': source,
+                           'unexpected': 'PRIVATE TEST VALUE', 'tracker': {'title': 'Synthetic tracker',
+                           'url': None, 'unexpected': 'PRIVATE TEST VALUE'}}],
+                'escalations': [{'status': 'source_consistent', 'name': 'Synthetic exam', 'source': source,
+                    'contacts': [{'role': 'L1', 'value': {'text': 'Synthetic Person', 'emails': [],
+                    'raw': 'PRIVATE TEST VALUE', 'unexpected': 'PRIVATE TEST VALUE'}}]}]}), encoding='utf-8')
+            data = read_directory(path)
+            self.assertNotIn('PRIVATE TEST VALUE', json.dumps(data))
+            self.assertEqual(data['forms'][0]['tracker']['title'], 'Synthetic tracker')
+            self.assertEqual(data['escalations'][0]['contacts'][0]['value']['text'], 'Synthetic Person')
 
     def test_response_conflict_and_missing_variants_never_publish(self):
         raw = snapshot('📝 Reponses', [[cell('header')],

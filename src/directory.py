@@ -30,11 +30,14 @@ def link(cell):
     return urls[0] if len(urls) == 1 else None
 
 
-def sheet_rows(snapshot):
+def sheet_rows(snapshot, title=None):
     for sheet in snapshot.get('sheets', []):
+        props = sheet['properties']
+        if props.get('hidden') or (title is not None and props['title'] != title):
+            continue
         for block in sheet.get('data', []):
             for offset, row in enumerate(block.get('rowData', [])):
-                yield sheet['properties'], block.get('startRow', 0) + offset + 1, row.get('values', [])
+                yield props, block.get('startRow', 0) + offset + 1, row.get('values', [])
 
 
 def source(snapshot, props, row, observed):
@@ -86,7 +89,7 @@ def contact_cell(value):
 
 def parse_escalations(snapshot, observed):
     candidates, review, notes = [], [], []
-    rows = list(sheet_rows(snapshot))
+    rows = list(sheet_rows(snapshot, 'Categorywise Lead mapping'))
     if not rows:
         return [], [], []
     headers = [text(c).strip() for c in rows[0][2]][1:10]
