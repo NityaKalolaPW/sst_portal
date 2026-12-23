@@ -3,6 +3,7 @@
   "framework": null,
   "buildCommand": "node deployment/vercel/build.cjs",
   "outputDirectory": "dist",
+  "rewrites": [{"source": "/api/:path*", "destination": "/api/gateway"}],
   "headers": [
     {"source": "/(.*)", "headers": [
       {"key": "Cache-Control", "value": "no-store"},

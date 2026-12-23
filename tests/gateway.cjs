@@ -1,11 +1,14 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const mod={exports:{}};
-new Function('module','exports','require',fs.readFileSync('api/[...path].js','utf8'))(mod,mod.exports,require);
+new Function('module','exports','require',fs.readFileSync('api/gateway.js','utf8'))(mod,mod.exports,require);
 const {createHandler}=mod.exports;
 const config={SST_API_ORIGIN:'https://synthetic-api.onrender.com',SST_PROXY_SECRET:'synthetic-proxy-secret-not-for-real-use'};
 async function invoke(handler,req={}){const headers={};let body;const res={setHeader:(name,value)=>headers[name.toLowerCase()]=value,end:value=>body=Buffer.isBuffer(value)?value.toString():value};await handler({method:'GET',url:'/api/issues',headers:{},...req},res);return {status:res.statusCode,headers,body};}
 async function main(){
+ const deployment=JSON.parse(fs.readFileSync('vercel.json','utf8'));
+ assert.deepEqual(deployment.rewrites,[{source:'/api/:path*',destination:'/api/gateway'}], 'Nested API routes must reach the fixed gateway function');
+ assert(fs.existsSync('api/gateway.js'));
  let sent;
  const handler=createHandler({config,fetcher:async(url,options)=>{sent={url:String(url),options};return new Response(JSON.stringify({ok:true}),{status:200,headers:{'Content-Type':'application/json','Set-Cookie':'__Host-sst_session=synthetic; Secure; HttpOnly; Path=/'}});}});
  let result=await invoke(handler,{method:'POST',url:'/api/issues?q=synthetic',headers:{origin:'https://synthetic-workspace.example',cookie:'synthetic-cookie','content-type':'application/json','x-sst-request':'1','x-sst-proxy-secret':'client-controlled','authorization':'not-forwarded'},body:{title:'Synthetic'}});
@@ -14,6 +17,10 @@ async function main(){
  assert.equal(sent.options.headers.origin,'https://synthetic-workspace.example');
  assert.equal(sent.options.headers.authorization,undefined);assert.equal(sent.options.headers['x-sst-proxy-secret'],undefined);
  assert.equal(result.headers['cache-control'],'no-store');assert(result.headers['set-cookie']);
+ for(const [method,url] of [['GET','/api/auth/config'],['POST','/api/auth/google/start'],['POST','/api/auth/google'],['POST','/api/issues/read'],['POST','/api/users/access']]){
+   const nested=await invoke(handler,{method,url,body:method==='POST'?{synthetic:true}:undefined});
+   assert.equal(nested.status,200);assert.equal(sent.url,config.SST_API_ORIGIN+url);
+ }
  assert.equal((await invoke(handler,{url:'/api/../../private'})).status,400);
  assert.equal((await invoke(handler,{url:'https://untrusted.example/api/issues'})).status,400);
  assert.equal((await invoke(handler,{method:'DELETE'})).status,405);

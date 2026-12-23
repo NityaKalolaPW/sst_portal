@@ -1,4 +1,5 @@
-// Vercel same-origin gateway. Browser clients never receive the proxy secret.
+// All /api paths, including nested auth routes, reach this function via vercel.json.
+// Browser clients never receive the proxy secret.
 function createHandler({config = process.env, fetcher = fetch} = {}) {
   return async function handler(req, res) {
     const reply = (status, error) => {
