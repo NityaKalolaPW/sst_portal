@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-for path in [ROOT / 'server.py', *ROOT.glob('src/*.py'), *ROOT.glob('scripts/*.py'), *ROOT.glob('tests/*.py')]:
+for path in [ROOT / 'server.py', *ROOT.glob('src/*.py'), *ROOT.glob('scripts/*.py'), *ROOT.glob('tests/*.py'), *ROOT.glob('deployment/*.py')]:
     compile(path.read_text(encoding='utf-8'), str(path), 'exec')
 print('Python compilation: passed')
 
@@ -54,3 +54,4 @@ assert.equal(filterRecords(records,{group:'Category',filledBy:'Student'}).length
 console.log('Browser JavaScript syntax and search assertions: passed');
 """.replace('MODULE', module)
 subprocess.run([node, '--input-type=module'], input=script.encode('utf-8'), check=True)
+subprocess.run([node,'--input-type=commonjs'],input=(ROOT/'tests/gateway.cjs').read_bytes(),check=True,cwd=ROOT)

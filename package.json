@@ -1,0 +1,7 @@
+{
+  "name": "sst-connect",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {"node": "22.x"},
+  "scripts": {"build": "node deployment/vercel/build.cjs"}
+}

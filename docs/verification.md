@@ -24,3 +24,13 @@ Reproduce automated checks using the README commands. Local source-derived compa
 ## Announcement follow-up
 
 26 Python tests now pass: the original 16 directory/server tests plus 10 announcement-store/HTTP tests. New checks cover two recipients, read isolation, persistent offline history, admin/agent permissions, role spoofing, one-time access and expiry, logout, identity-preserving access reissue, duplicate retry handling, search/unread pagination, source-link/input validation and same-origin request boundaries. Synthetic issues never enter the actual workspace database. All browser JavaScript modules pass syntax checks; source-directory matching tests remain green.
+
+## Render/Vercel preparation — 23 December 2026
+
+31 Python tests pass, including the new Render WSGI transport tests and local admin provisioning regression. Additional Node assertions verify the Vercel gateway's target/path restriction, private-header replacement, origin and cookie forwarding, request limits, redirect rejection and sanitized failures. The frontend build, HTML/JS selector checks, JavaScript syntax and deterministic directory search assertions pass.
+
+The WSGI tests use isolated synthetic SQLite records to verify API behavior. They do **not** validate PostgreSQL client/pooler connectivity. Local Docker's database-test engine was unavailable. Browser validation is still unavailable. Node 20.20.0 ran local checks; the Vercel package explicitly targets Node 22, which must also be verified on deployment.
+
+The initial separate-project creation attempt was rejected by Supabase's free-project quota. The user then explicitly selected Drip_Automation for an isolated SST schema. Its six-table migration and data import are now applied and checked: all SST tables have RLS; browser roles have no SST schema usage; the NOLOGIN backend role has no DRIP schema/table access; native advisors report no issues; the directory and issue exactly match the originals. Before/immediate-after existing-catalog fingerprints matched. A later platform-function change was isolated to nine Supabase-owned Storage/Realtime functions, with zero DRIP application catalog revisions; the receipt documents this limitation. No DRIP table DML was executed by this work.
+
+Render/Vercel releases and the dedicated SST runtime database login/connection remain pending. The production adapter has not yet made a live network connection; the native SQL verification must not be presented as that missing end-to-end test.

@@ -1,0 +1,170 @@
+"""Supabase Postgres storage for the existing issue API. No DDL on startup."""
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import os
+import secrets
+import ssl
+
+from src.announcements import AccessError, digest
+from src.directory import safe_url
+
+
+class PostgresStore:
+    def __init__(self, dsn, pool=None):
+        if pool is None:
+            from psycopg.rows import dict_row
+            from psycopg_pool import ConnectionPool
+            ca = os.environ.get('PGSSLROOTCERT') or ssl.get_default_verify_paths().cafile
+            if not ca:
+                raise RuntimeError('Configure PGSSLROOTCERT for verified database TLS')
+            pool = ConnectionPool(dsn, min_size=0, max_size=4, timeout=10, open=False,
+                                  kwargs={'row_factory': dict_row, 'prepare_threshold': None,
+                                          'sslmode': 'verify-full', 'sslrootcert': ca})
+            pool.open(wait=False)
+        self.pool = pool
+
+    @contextmanager
+    def connection(self):
+        with self.pool.connection() as db:
+            with db.transaction():
+                db.execute('SET LOCAL ROLE sst_connect_backend')
+                yield db
+
+    def user(self, token):
+        if not isinstance(token, str) or not 20 <= len(token) <= 200:
+            return None
+        with self.connection() as db:
+            return db.execute('''SELECT u.id,u.name,u.role FROM sst_connect.sessions s
+                JOIN sst_connect.users u ON u.id=s.user_id
+                WHERE s.token_hash=%s AND s.expires_at>now() AND u.active''', (digest(token),)).fetchone()
+
+    def bootstrap(self, token, expected, name):
+        if not expected or not isinstance(token, str) or not secrets.compare_digest(token, expected):
+            return None
+        session = secrets.token_urlsafe(32)
+        with self.connection() as db:
+            db.execute('SELECT pg_advisory_xact_lock(746383420)')
+            if db.execute('SELECT EXISTS(SELECT 1 FROM sst_connect.users) AS present').fetchone()['present']:
+                return None
+            user = db.execute("INSERT INTO sst_connect.users(name,role) VALUES(%s,'admin') RETURNING id", (name,)).fetchone()['id']
+            db.execute("INSERT INTO sst_connect.sessions VALUES(%s,%s,now()+interval '12 hours')", (digest(session), user))
+        return session
+
+    def invite(self, name=None, role=None, user_id=None):
+        if user_id is None and (not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or role not in ('admin', 'agent')):
+            raise ValueError('Provide a display name and a valid role')
+        token = secrets.token_urlsafe(32)
+        with self.connection() as db:
+            if user_id is None:
+                user = db.execute('INSERT INTO sst_connect.users(name,role) VALUES(%s,%s) RETURNING id', (name.strip(), role)).fetchone()['id']
+            else:
+                if type(user_id) is not int or not db.execute('SELECT id FROM sst_connect.users WHERE id=%s AND active', (user_id,)).fetchone():
+                    raise ValueError('Active user was not found')
+                user = user_id
+                db.execute('DELETE FROM sst_connect.invites WHERE user_id=%s', (user,))
+            db.execute("INSERT INTO sst_connect.invites VALUES(%s,%s,now()+interval '24 hours')", (digest(token), user))
+        return token
+
+    def redeem(self, token):
+        if not isinstance(token, str) or not 20 <= len(token) <= 200:
+            raise AccessError('Access link is invalid or expired')
+        session = secrets.token_urlsafe(32)
+        with self.connection() as db:
+            invite = db.execute('''DELETE FROM sst_connect.invites i USING sst_connect.users u
+                WHERE i.token_hash=%s AND i.expires_at>now() AND u.id=i.user_id AND u.active
+                RETURNING i.user_id''', (digest(token),)).fetchone()
+            if not invite:
+                raise AccessError('Access link is invalid, expired or already used')
+            db.execute("INSERT INTO sst_connect.sessions VALUES(%s,%s,now()+interval '12 hours')", (digest(session), invite['user_id']))
+        return session
+
+    def logout(self, token):
+        if token:
+            with self.connection() as db:
+                db.execute('DELETE FROM sst_connect.sessions WHERE token_hash=%s', (digest(token),))
+
+    def users(self):
+        with self.connection() as db:
+            return db.execute('SELECT id,name,role,active FROM sst_connect.users ORDER BY id').fetchall()
+
+    def set_active(self, actor, user_id, active):
+        if actor['role'] != 'admin':
+            raise AccessError('Administrator access required')
+        if type(user_id) is not int or type(active) is not bool:
+            raise ValueError('Invalid access change')
+        with self.connection() as db:
+            target = db.execute('SELECT role FROM sst_connect.users WHERE id=%s FOR UPDATE', (user_id,)).fetchone()
+            if not target or target['role'] != 'agent':
+                raise ValueError('Only agent access can be changed here')
+            db.execute('UPDATE sst_connect.users SET active=%s WHERE id=%s', (active, user_id))
+            if not active:
+                db.execute('DELETE FROM sst_connect.sessions WHERE user_id=%s', (user_id,))
+                db.execute('DELETE FROM sst_connect.invites WHERE user_id=%s', (user_id,))
+
+    def publish(self, token, title, body, source_url, request_key):
+        user = self.user(token)
+        if not user or user['role'] != 'admin':
+            raise AccessError('Only an administrator can publish issues')
+        if not isinstance(title, str) or not 1 <= len(title.strip()) <= 160:
+            raise ValueError('Enter an issue title (1–160 characters)')
+        if not isinstance(body, str) or not 1 <= len(body.strip()) <= 10000:
+            raise ValueError('Enter issue details (1–10,000 characters)')
+        if source_url is not None and (not isinstance(source_url, str) or len(source_url) > 2048 or not safe_url(source_url)):
+            raise ValueError('Source link must be a valid HTTPS URL')
+        if not isinstance(request_key, str) or not 16 <= len(request_key) <= 100:
+            raise ValueError('Publication identifier is missing')
+        title, body, source_url = title.strip(), body.strip(), source_url.strip() if source_url else None
+        with self.connection() as db:
+            db.execute('''INSERT INTO sst_connect.issues(title,body,source_url,author_id,request_key)
+                VALUES(%s,%s,%s,%s,%s) ON CONFLICT(author_id,request_key) DO NOTHING''',
+                       (title, body, source_url, user['id'], request_key))
+            row = db.execute('SELECT id,title,body,source_url FROM sst_connect.issues WHERE author_id=%s AND request_key=%s',
+                             (user['id'], request_key)).fetchone()
+            if (row['title'], row['body'], row['source_url']) != (title, body, source_url):
+                raise ValueError('Publication identifier was already used for different content')
+            return row['id']
+
+    def feed(self, token, before=None, query='', unread_only=False):
+        user = self.user(token)
+        if not user:
+            raise AccessError('Sign in to view issues')
+        if before is not None and (type(before) is not int or not 0 < before < 2**63):
+            raise ValueError('Invalid page cursor')
+        if not isinstance(query, str) or len(query) > 200:
+            raise ValueError('Search must be at most 200 characters')
+        conditions, parameters = ['TRUE'], [user['id'], user['id'], user['id']]
+        if before is not None:
+            conditions.append('i.id<%s'); parameters.append(before)
+        if unread_only:
+            conditions.append('r.issue_id IS NULL AND (i.author_id IS NULL OR i.author_id<>%s)'); parameters.append(user['id'])
+        for term in query.lower().split():
+            conditions.append("strpos(lower(i.title || chr(10) || i.body || chr(10) || coalesce(i.author_label,u.name)),%s)>0")
+            parameters.append(term)
+        with self.connection() as db:
+            rows = db.execute('''SELECT i.id,i.title,i.body,i.source_url AS "sourceUrl",i.published_at AS "publishedAt",
+                coalesce(i.author_label,u.name) AS "authorName",coalesce(i.author_id=%s,false) AS "isOwn",
+                (r.issue_id IS NOT NULL OR coalesce(i.author_id=%s,false)) AS "isRead"
+                FROM sst_connect.issues i LEFT JOIN sst_connect.users u ON u.id=i.author_id
+                LEFT JOIN sst_connect.issue_reads r ON r.issue_id=i.id AND r.user_id=%s WHERE ''' +
+                ' AND '.join(conditions) + ' ORDER BY i.id DESC LIMIT 51', parameters).fetchall()
+            unread = db.execute('''SELECT count(*) AS count FROM sst_connect.issues i WHERE
+                (i.author_id IS NULL OR i.author_id<>%s) AND NOT EXISTS
+                (SELECT 1 FROM sst_connect.issue_reads r WHERE r.issue_id=i.id AND r.user_id=%s)''', (user['id'], user['id'])).fetchone()['count']
+        items = [{**row, 'publishedAt': row['publishedAt'].isoformat()} for row in rows[:50]]
+        return {'items': items, 'unreadCount': unread, 'nextBefore': items[-1]['id'] if len(rows)>50 else None}
+
+    def mark_read(self, token, issue_id):
+        user = self.user(token)
+        if not user:
+            raise AccessError('Sign in to mark an issue as read')
+        if type(issue_id) is not int or not 0 < issue_id < 2**63:
+            raise ValueError('Invalid issue identifier')
+        with self.connection() as db:
+            if not db.execute('SELECT id FROM sst_connect.issues WHERE id=%s', (issue_id,)).fetchone():
+                raise ValueError('Issue was not found')
+            db.execute('INSERT INTO sst_connect.issue_reads(user_id,issue_id) VALUES(%s,%s) ON CONFLICT DO NOTHING', (user['id'], issue_id))
+
+    def directory(self):
+        with self.connection() as db:
+            row = db.execute('SELECT payload FROM sst_connect.directory WHERE id=1').fetchone()
+            return row['payload'] if row else {'schemaVersion':1,'state':'not_imported','observedAt':None,'forms':[],'escalations':[]}

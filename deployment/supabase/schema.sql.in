@@ -1,0 +1,71 @@
+-- Review template, NOT applied. Generate/apply the named migration only after
+-- the target Supabase project is explicitly selected and its schema inspected.
+-- No source records, issue text, credentials or schema of another app is included.
+CREATE SCHEMA sst_connect;
+REVOKE ALL ON SCHEMA sst_connect FROM PUBLIC, anon, authenticated;
+CREATE ROLE sst_connect_backend NOLOGIN;
+DO $$ BEGIN
+  EXECUTE format('GRANT sst_connect_backend TO %I',current_user);
+END $$;
+GRANT USAGE ON SCHEMA sst_connect TO sst_connect_backend;
+
+CREATE TABLE sst_connect.users (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  name text NOT NULL CHECK(length(name) BETWEEN 1 AND 100),
+  role text NOT NULL CHECK(role IN ('admin','agent')),
+  active boolean NOT NULL DEFAULT true
+);
+CREATE TABLE sst_connect.invites (
+  token_hash text PRIMARY KEY,
+  user_id bigint NOT NULL REFERENCES sst_connect.users(id),
+  expires_at timestamptz NOT NULL
+);
+CREATE INDEX invites_user_idx ON sst_connect.invites(user_id);
+CREATE TABLE sst_connect.sessions (
+  token_hash text PRIMARY KEY,
+  user_id bigint NOT NULL REFERENCES sst_connect.users(id),
+  expires_at timestamptz NOT NULL
+);
+CREATE INDEX sessions_user_idx ON sst_connect.sessions(user_id);
+CREATE TABLE sst_connect.issues (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  title text NOT NULL CHECK(length(title) BETWEEN 1 AND 160),
+  body text NOT NULL CHECK(length(body) BETWEEN 1 AND 10000),
+  source_url text,
+  author_id bigint REFERENCES sst_connect.users(id),
+  author_label text,
+  legacy_key text UNIQUE,
+  published_at timestamptz NOT NULL DEFAULT now(),
+  request_key text NOT NULL,
+  UNIQUE(author_id,request_key)
+);
+CREATE TABLE sst_connect.issue_reads (
+  user_id bigint NOT NULL REFERENCES sst_connect.users(id),
+  issue_id bigint NOT NULL REFERENCES sst_connect.issues(id),
+  read_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(user_id,issue_id)
+);
+CREATE INDEX issue_reads_issue_idx ON sst_connect.issue_reads(issue_id);
+CREATE TABLE sst_connect.directory (
+  id integer PRIMARY KEY CHECK(id=1),
+  payload jsonb NOT NULL,
+  imported_at timestamptz NOT NULL DEFAULT now()
+);
+
+REVOKE ALL ON ALL TABLES IN SCHEMA sst_connect FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA sst_connect FROM PUBLIC, anon, authenticated;
+GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA sst_connect TO sst_connect_backend;
+GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA sst_connect TO sst_connect_backend;
+
+ALTER TABLE sst_connect.users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sst_connect.invites ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sst_connect.sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sst_connect.issues ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sst_connect.issue_reads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sst_connect.directory ENABLE ROW LEVEL SECURITY;
+CREATE POLICY backend_only ON sst_connect.users TO sst_connect_backend USING(true) WITH CHECK(true);
+CREATE POLICY backend_only ON sst_connect.invites TO sst_connect_backend USING(true) WITH CHECK(true);
+CREATE POLICY backend_only ON sst_connect.sessions TO sst_connect_backend USING(true) WITH CHECK(true);
+CREATE POLICY backend_only ON sst_connect.issues TO sst_connect_backend USING(true) WITH CHECK(true);
+CREATE POLICY backend_only ON sst_connect.issue_reads TO sst_connect_backend USING(true) WITH CHECK(true);
+CREATE POLICY backend_only ON sst_connect.directory TO sst_connect_backend USING(true) WITH CHECK(true);

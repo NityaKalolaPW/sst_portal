@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: sst-connect-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r deployment/requirements.txt
+    startCommand: gunicorn deployment.backend:application --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 30
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: PUBLIC_APP_ORIGIN
+        sync: false
+      - key: SST_PROXY_SECRET
+        sync: false
+      - key: BOOTSTRAP_ADMIN_TOKEN
+        sync: false
+      - key: BOOTSTRAP_ADMIN_NAME
+        value: Workspace admin

@@ -1,5 +1,6 @@
 import {filterRecords} from '/search.mjs';
-import '/announcements.js';
+import {sessionUser} from '/announcements.js';
+import '/users.js';
 
 const $ = selector => document.querySelector(selector);
 const elements = {results: $('#results'), search: $('#search'), group: $('#group'), fill: $('#filled-by'), dialog: $('#details')};
@@ -7,6 +8,7 @@ let directory = {forms: [], escalations: []};
 let state = 'loading';
 let selectedView = 'all';
 let opener;
+let directoryGeneration = 0;
 
 function node(tag, className, value) {
   const el = document.createElement(tag);
@@ -116,7 +118,8 @@ function render() {
       loading: ['Loading directory…', 'Reading the local source snapshot.'],
       not_imported: ['Directory not available yet', 'No source records have been loaded in this preview.'],
       unavailable: ['Directory could not be loaded', 'Please check the local preview and reload the page.'],
-      available: ['No matching results', 'Try a different search term or clear the filters.']
+      available: ['No matching results', 'Try a different search term or clear the filters.'],
+      sign_in_required: ['Sign in to SST Connect', 'Open your private workspace access link to view the internal directory.']
     };
     const [title, description] = messages[state] || messages.unavailable;
     const empty = node('div', 'empty');
@@ -126,16 +129,18 @@ function render() {
 }
 
 function navigate() {
-  selectedView = ['forms', 'escalations', 'updates'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'all';
-  $('#directory-view').hidden = selectedView === 'updates';
+  selectedView = ['forms', 'escalations', 'updates', 'users'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'all';
+  $('#directory-view').hidden = ['updates','users'].includes(selectedView);
   $('#updates-view').hidden = selectedView !== 'updates';
+  $('#users-view').hidden = selectedView !== 'users';
   const config = {all: ['Find support', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.'],
     forms: ['Forms directory', 'The right form. The right action.', 'Find the source instructions and see who needs to fill the form.'],
     escalations: ['Escalation contacts', 'Find the right contact.', 'Look up category, product and e-commerce contact mappings.'],
-    updates: ['Issues & updates', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.']}[selectedView];
+    updates: ['Issues & updates', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.'],
+    users: ['User access', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.']}[selectedView];
   ['#breadcrumb', '#page-title', '#page-description'].forEach((id, i) => $(id).textContent = config[i]);
   document.querySelectorAll('[data-view]').forEach(a => { if (a.dataset.view === selectedView) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  if (selectedView === 'updates') return;
+  if (['updates','users'].includes(selectedView)) return;
   elements.group.replaceChildren(new Option('All groups', ''));
   const base = selectedView === 'forms' ? directory.forms : selectedView === 'escalations' ? directory.escalations : [...directory.forms, ...directory.escalations];
   [...new Set(base.map(r => r.group))].sort().forEach(group => elements.group.add(new Option(group, group)));
@@ -150,16 +155,29 @@ elements.fill.addEventListener('change', render);
 $('#clear').addEventListener('click', () => { elements.search.value = ''; elements.group.value = ''; elements.fill.value = ''; render(); elements.search.focus(); });
 $('#close-details').addEventListener('click', () => elements.dialog.close());
 elements.dialog.addEventListener('close', () => opener?.focus());
-document.addEventListener('keydown', event => { if (event.key === '/' && selectedView !== 'updates' && !elements.dialog.open && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); elements.search.focus(); } });
+document.addEventListener('keydown', event => { if (event.key === '/' && !['updates','users'].includes(selectedView) && !elements.dialog.open && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); elements.search.focus(); } });
 window.addEventListener('hashchange', navigate);
 navigate();
+async function loadDirectory() {
+const generation=++directoryGeneration;
 try {
   const response = await fetch('/api/directory', {cache: 'no-store'});
+  if(generation!==directoryGeneration)return;
+  if(response.status===401){directory={forms:[],escalations:[]};state='sign_in_required';render();return;}
   if (!response.ok) throw new Error('Unavailable');
   const payload = await response.json();
+  if(generation!==directoryGeneration)return;
   if (!Array.isArray(payload.forms) || !Array.isArray(payload.escalations)) throw new Error('Invalid directory');
   directory = payload;
   state = payload.state || 'available';
   $('#observation').textContent = directory.observedAt ? `Source snapshot observed ${observed(directory.observedAt)}` : 'Source observation unavailable';
-} catch { state = 'unavailable'; }
+} catch { if(generation!==directoryGeneration)return;state = 'unavailable'; }
 navigate();
+}
+window.addEventListener('sst:session',()=>{
+  if(sessionUser){loadDirectory();return;}
+  directoryGeneration+=1;directory={forms:[],escalations:[]};state='sign_in_required';
+  if(elements.dialog.open)elements.dialog.close();
+  $('#detail-content').replaceChildren();$('#observation').textContent='Source observation unavailable';render();
+});
+await loadDirectory();

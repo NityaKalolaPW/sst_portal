@@ -1,0 +1,56 @@
+// Vercel same-origin gateway. Browser clients never receive the proxy secret.
+function createHandler({config = process.env, fetcher = fetch} = {}) {
+  return async function handler(req, res) {
+    const reply = (status, error) => {
+      res.statusCode = status;
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(JSON.stringify({error}));
+    };
+    let origin;
+    try {
+      origin = new URL(config.SST_API_ORIGIN);
+      if (origin.protocol !== 'https:' || origin.username || origin.password || !['', '/'].includes(origin.pathname) || origin.search || origin.hash) throw new Error();
+      if (typeof config.SST_PROXY_SECRET !== 'string' || config.SST_PROXY_SECRET.length < 32) throw new Error();
+    } catch { return reply(503, 'API connection is not configured'); }
+    if (!['GET', 'POST'].includes(req.method)) return reply(405, 'Method not supported');
+    if (typeof req.url !== 'string' || !req.url.startsWith('/api/')) return reply(400, 'Invalid API path');
+    const url = new URL(req.url, 'https://workspace.invalid');
+    if (!url.pathname.startsWith('/api/')) return reply(400, 'Invalid API path');
+    const target = new URL(url.pathname + url.search, origin.origin);
+    const headers = {'X-SST-Proxy-Secret': config.SST_PROXY_SECRET};
+    for (const key of ['cookie', 'content-type', 'origin', 'x-sst-request']) {
+      if (typeof req.headers[key] === 'string') headers[key] = req.headers[key];
+    }
+    let body;
+    if (req.method === 'POST') {
+      if (req.body !== undefined) {
+        body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
+      } else {
+        const chunks = []; let length = 0;
+        for await (const chunk of req) {
+          length += Buffer.byteLength(chunk);
+          if (length > 65536) return reply(413, 'Request too large');
+          chunks.push(Buffer.from(chunk));
+        }
+        body = Buffer.concat(chunks);
+      }
+      if (body.length > 65536) return reply(413, 'Request too large');
+    }
+    try {
+      const upstream = await fetcher(target, {method: req.method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(25000)});
+      if (upstream.status >= 300 && upstream.status < 400) return reply(502, 'Unexpected API redirect');
+      res.statusCode = upstream.status;
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (typeof upstream.headers.getSetCookie === 'function') {
+        const cookies = upstream.headers.getSetCookie();
+        if (cookies.length) res.setHeader('Set-Cookie', cookies);
+      } else if (upstream.headers.get('set-cookie')) res.setHeader('Set-Cookie', upstream.headers.get('set-cookie'));
+      res.end(Buffer.from(await upstream.arrayBuffer()));
+    } catch { return reply(502, 'API is temporarily unavailable'); }
+  };
+}
+module.exports = createHandler();
+module.exports.createHandler = createHandler;

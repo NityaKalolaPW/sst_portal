@@ -1,0 +1,146 @@
+{
+  "verified_on": "2026-12-23",
+  "project_name": "Drip_Automation",
+  "project_ref": "hrzdnklcqcbygsvugowk",
+  "schema": "sst_connect",
+  "migration": "sst_connect_isolated_workspace",
+  "existing_catalog_before": {
+    "structure_hash": "e8d9bef1eb69834fe94b2c8ad78f5ea0",
+    "structure_items": 1448,
+    "existing_roles_hash": "806b9bb0e3d0f3b03513233a96bd5e4c",
+    "existing_role_items": 61
+  },
+  "existing_catalog_after": {
+    "structure_hash": "e8d9bef1eb69834fe94b2c8ad78f5ea0",
+    "structure_items": 1448,
+    "existing_roles_hash": "806b9bb0e3d0f3b03513233a96bd5e4c",
+    "existing_role_items": 61
+  },
+  "isolation": {
+    "sst_tables": [
+      {
+        "table": "users",
+        "rls": true
+      },
+      {
+        "table": "invites",
+        "rls": true
+      },
+      {
+        "table": "sessions",
+        "rls": true
+      },
+      {
+        "table": "issues",
+        "rls": true
+      },
+      {
+        "table": "issue_reads",
+        "rls": true
+      },
+      {
+        "table": "directory",
+        "rls": true
+      }
+    ],
+    "anon_schema_usage": false,
+    "authenticated_schema_usage": false,
+    "backend_can_login": false,
+    "backend_bypasses_rls": false,
+    "backend_drip_schema_usage": false,
+    "backend_drip_table_grants": 0
+  },
+  "advisors": {
+    "issues": [],
+    "checks": [
+      {
+        "type": "security",
+        "status": "complete"
+      },
+      {
+        "type": "performance",
+        "status": "complete"
+      },
+      {
+        "type": "health",
+        "status": "complete"
+      }
+    ]
+  },
+  "scope": "Added SST-only schema/tables/role and native migration history. No DML or DDL targeted drip_staging objects. Catalog hashes do not claim a frozen snapshot of concurrently changing DRIP row contents.",
+  "existing_catalog_unchanged_immediately_after_migration": true,
+  "post_import_catalog": {
+    "structure_hash": "751cc7804fe3c630be2d7b9447e02011",
+    "structure_items": 1448,
+    "existing_roles_hash": "806b9bb0e3d0f3b03513233a96bd5e4c",
+    "existing_role_items": 61
+  },
+  "post_import_investigation": {
+    "sst_migration_transaction": 476007,
+    "changed_objects": [
+      {
+        "kind": "function",
+        "schema": "realtime",
+        "name": "cast",
+        "transaction": 476009
+      },
+      {
+        "kind": "function",
+        "schema": "realtime",
+        "name": "check_equality_op",
+        "transaction": 476009
+      },
+      {
+        "kind": "function",
+        "schema": "realtime",
+        "name": "check_equality_op",
+        "transaction": 476009
+      },
+      {
+        "kind": "function",
+        "schema": "realtime",
+        "name": "apply_rls",
+        "transaction": 476010
+      },
+      {
+        "kind": "function",
+        "schema": "realtime",
+        "name": "list_changes",
+        "transaction": 476011
+      },
+      {
+        "kind": "function",
+        "schema": "realtime",
+        "name": "list_changes_sync",
+        "transaction": 476011
+      },
+      {
+        "kind": "function",
+        "schema": "storage",
+        "name": "extension",
+        "transaction": 476012
+      },
+      {
+        "kind": "function",
+        "schema": "storage",
+        "name": "filename",
+        "transaction": 476012
+      },
+      {
+        "kind": "function",
+        "schema": "storage",
+        "name": "foldername",
+        "transaction": 476012
+      }
+    ],
+    "drip_changed_objects": 0
+  },
+  "import_verification": {
+    "forms": 16,
+    "escalation_entries": 71,
+    "legacy_issues": 1,
+    "exact_directory_match": true,
+    "exact_legacy_issue_match": true,
+    "hosted_users": 0
+  }
+}

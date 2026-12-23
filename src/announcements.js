@@ -1,5 +1,6 @@
 const $ = selector => document.querySelector(selector);
 let user = null;
+export {user as sessionUser};
 let cursor = null;
 let nextBefore = null;
 let generation = 0;
@@ -46,6 +47,7 @@ function setUser(next) {
   $('#unread-badge').hidden = true;
   $('#notification-link').setAttribute('aria-label', 'Notifications');
   $('#issue-feed').replaceChildren();
+  window.dispatchEvent(new CustomEvent('sst:session', {detail:user}));
 }
 
 function renderFeed(data) {

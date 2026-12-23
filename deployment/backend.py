@@ -1,0 +1,130 @@
+"""Render WSGI entry point; Vercel is the single browser origin."""
+from http import HTTPStatus
+from http.cookies import SimpleCookie, CookieError
+import json
+import os
+import secrets
+from urllib.parse import parse_qs, urlsplit
+
+from src.announcements import AccessError
+
+
+class Api:
+    def __init__(self, store, public_origin, proxy_secret, bootstrap_token='', admin_name='Workspace admin'):
+        parsed = urlsplit(public_origin)
+        if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.path not in ('','/') or parsed.query or parsed.fragment:
+            raise ValueError('PUBLIC_APP_ORIGIN must be the exact HTTPS Vercel origin')
+        if not isinstance(proxy_secret, str) or len(proxy_secret) < 32:
+            raise ValueError('SST_PROXY_SECRET must be at least 32 characters')
+        if bootstrap_token and len(bootstrap_token) < 32:
+            raise ValueError('BOOTSTRAP_ADMIN_TOKEN must be at least 32 characters')
+        self.store, self.origin, self.proxy_secret = store, public_origin.rstrip('/'), proxy_secret
+        self.bootstrap_token, self.admin_name = bootstrap_token, admin_name
+
+    def __call__(self, env, start_response):
+        headers = [('Content-Type','application/json; charset=utf-8'),('Cache-Control','no-store'),
+                   ('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer')]
+        status, result = 200, None
+        path, method = env.get('PATH_INFO',''), env.get('REQUEST_METHOD','GET')
+        def finish(code, body):
+            data = json.dumps(body,ensure_ascii=False).encode('utf-8')
+            start_response(f'{code} {HTTPStatus(code).phrase}',headers+[('Content-Length',str(len(data)))])
+            return [data]
+        if path=='/healthz' and method=='GET':
+            return finish(200,{'ok':True})
+        if not secrets.compare_digest(env.get('HTTP_X_SST_PROXY_SECRET',''),self.proxy_secret):
+            return finish(403,{'error':'Access through the workspace URL is required'})
+        if method not in ('GET','POST'):
+            return finish(405,{'error':'Method not supported'})
+        try:
+            jar=SimpleCookie(env.get('HTTP_COOKIE',''))
+            token=jar['__Host-sst_session'].value if '__Host-sst_session' in jar else None
+        except CookieError:
+            token=None
+        try:
+            payload={}
+            if method=='POST':
+                if env.get('HTTP_ORIGIN')!=self.origin or env.get('HTTP_X_SST_REQUEST')!='1':
+                    return finish(403,{'error':'Same-origin application request required'})
+                if env.get('CONTENT_TYPE','').split(';')[0].strip()!='application/json':
+                    return finish(415,{'error':'JSON request required'})
+                length=int(env.get('CONTENT_LENGTH') or 0)
+                if not 0<length<=65536:
+                    return finish(413,{'error':'Request body is missing or too large'})
+                payload=json.loads(env['wsgi.input'].read(length))
+                if not isinstance(payload,dict):
+                    raise ValueError('JSON object required')
+            if path=='/api/session' and method=='GET':
+                return finish(200,{'user':self.store.user(token)})
+            if path=='/api/access' and method=='POST':
+                access=payload.get('token')
+                session=self.store.bootstrap(access,self.bootstrap_token,self.admin_name) if self.bootstrap_token else None
+                if not session:
+                    session=self.store.redeem(access)
+                headers.append(('Set-Cookie',f'__Host-sst_session={session}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200'))
+                return finish(200,{'user':self.store.user(session)})
+            if path=='/api/logout' and method=='POST':
+                self.store.logout(token)
+                headers.append(('Set-Cookie','__Host-sst_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'))
+                return finish(200,{'ok':True})
+            user=self.store.user(token)
+            if not user:
+                return finish(401,{'error':'Sign in to continue'})
+            if path=='/api/directory' and method=='GET':
+                return finish(200,self.store.directory())
+            if path=='/api/issues' and method=='GET':
+                query=parse_qs(env.get('QUERY_STRING',''))
+                before=query.get('before',[None])[0]
+                return finish(200,self.store.feed(token,int(before) if before else None,query.get('q',[''])[0],query.get('unread',['0'])[0]=='1'))
+            if path=='/api/issues' and method=='POST':
+                if user['role']!='admin':
+                    return finish(403,{'error':'Only an administrator can publish issues'})
+                issue=self.store.publish(token,payload.get('title'),payload.get('body'),payload.get('sourceUrl'),payload.get('requestKey'))
+                return finish(201,{'id':issue})
+            if path=='/api/issues/read' and method=='POST':
+                self.store.mark_read(token,payload.get('issueId'))
+                return finish(200,{'ok':True})
+            if path=='/api/users' and method=='GET':
+                if user['role']!='admin':
+                    return finish(403,{'error':'Administrator access required'})
+                return finish(200,{'users':self.store.users()})
+            if path=='/api/users/access' and method=='POST':
+                if user['role']!='admin':
+                    return finish(403,{'error':'Administrator access required'})
+                target=payload.get('userId')
+                if target is not None:
+                    known=next((u for u in self.store.users() if u['id']==target),None)
+                    if type(target) is not int or not known or known['role']!='agent':
+                        raise ValueError('Choose an agent account')
+                    invitation=self.store.invite(user_id=target)
+                else:
+                    invitation=self.store.invite(payload.get('name'),'agent')
+                return finish(201,{'accessUrl':self.origin+'/#access='+invitation})
+            if path=='/api/users/status' and method=='POST':
+                if user['role']!='admin':
+                    return finish(403,{'error':'Administrator access required'})
+                self.store.set_active(user,payload.get('userId'),payload.get('active'))
+                return finish(200,{'ok':True})
+            return finish(404,{'error':'Not found'})
+        except AccessError as error:
+            return finish(401,{'error':str(error)})
+        except (ValueError,TypeError,OverflowError):
+            return finish(400,{'error':'Invalid request data'})
+        except Exception:
+            # Database credentials, SQL and issue contents never enter public errors.
+            return finish(503,{'error':'Workspace storage is temporarily unavailable'})
+
+
+_application=None
+def application(env,start_response):
+    global _application
+    if _application is None:
+        from deployment.postgres_store import PostgresStore
+        origin=os.environ.get('PUBLIC_APP_ORIGIN','')
+        secret=os.environ.get('SST_PROXY_SECRET','')
+        dsn=os.environ.get('DATABASE_URL','')
+        if not origin or not secret or not dsn:
+            start_response('503 Service Unavailable',[('Content-Type','application/json'),('Cache-Control','no-store')])
+            return [b'{"error":"Deployment configuration is incomplete"}']
+        _application=Api(PostgresStore(dsn),origin,secret,os.environ.get('BOOTSTRAP_ADMIN_TOKEN',''),os.environ.get('BOOTSTRAP_ADMIN_NAME','Workspace admin'))
+    return _application(env,start_response)

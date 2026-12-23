@@ -18,6 +18,7 @@
       <a href="#forms" data-view="forms"><span aria-hidden="true">▤</span> Forms directory</a>
       <a href="#escalations" data-view="escalations"><span aria-hidden="true">↗</span> Escalation contacts</a>
       <a href="#updates" data-view="updates"><span aria-hidden="true">◉</span> Issues &amp; updates</a>
+      <a id="users-nav" href="#users" data-view="users" hidden><span aria-hidden="true">♧</span> User access</a>
     </nav>
     <div class="side-footer"><span class="local-dot"></span> Local preview<p>Source directory &amp; team updates</p><div class="team"><span class="team-icon">PW</span><span>Student Support Team<small>Agent workspace</small></span></div></div>
   </aside>
@@ -37,6 +38,13 @@
           <p id="publish-status" role="status" aria-live="polite"></p>
         </form>
         <div id="issue-feed-section" hidden><div class="results-header"><h2>Published updates</h2><button id="refresh-issues" class="secondary-button" type="button">Refresh</button></div><div class="issue-filters"><label for="issue-search">Search updates<input id="issue-search" type="search" maxlength="200" placeholder="Search issue titles and details…"></label><label class="unread-filter"><input id="only-unread" type="checkbox"> Unread only</label></div><div id="issue-feed"></div><div class="issue-pagination"><button id="latest-issues" class="secondary-button" type="button" hidden>Latest updates</button><button id="older-issues" class="secondary-button" type="button" hidden>Older updates</button></div></div>
+      </section>
+      <section id="users-view" aria-labelledby="users-title" hidden>
+        <div class="intro"><div><div class="eyebrow">ADMINISTRATION</div><h1 id="users-title">User access</h1><p>Create agent access links and manage workspace accounts.</p></div></div>
+        <p id="users-denied">Sign in as an administrator to manage user access.</p>
+        <div id="users-controls" hidden><form id="add-agent" class="search-panel"><h2>Add an agent</h2><label for="agent-name">Display name</label><input id="agent-name" maxlength="100" required autocomplete="off"><button id="add-agent-button" class="publish-button" type="submit">Create access link</button></form>
+        <p id="users-status" role="status" aria-live="polite"></p><div id="agent-link-panel" class="search-panel" hidden><label for="agent-link">Private single-use access link</label><input id="agent-link" readonly><p class="muted small">Expires after 24 hours. Share it directly with the intended agent. No email is sent automatically.</p><button id="hide-agent-link" class="secondary-button" type="button">Hide link</button></div>
+        <div class="results-header"><h2>Workspace accounts</h2><button id="refresh-users" class="secondary-button" type="button">Refresh</button></div><div id="users-list"></div></div>
       </section>
       <div id="directory-view">
       <div class="intro"><div><div class="eyebrow">YOUR SUPPORT REFERENCE</div><h1 id="page-title">Find the right next step.</h1><p id="page-description">Look up a form or find an escalation contact, all in one place.</p></div><div class="read-only"><span aria-hidden="true">◈</span> Read-only directory</div></div>

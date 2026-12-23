@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, parse_qs
 from src.announcements import AnnouncementStore, AccessError
 
 ROOT = Path(__file__).resolve().parent
-STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/announcements.js': ('announcements.js', 'text/javascript'), '/search.mjs': ('search.mjs', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/announcements.js': ('announcements.js', 'text/javascript'), '/users.js': ('users.js', 'text/javascript'), '/search.mjs': ('search.mjs', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
 
 
 def read_directory(path):
@@ -77,12 +77,19 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed_host():
             return self.reply(403, b'Loopback Host required', head=head)
         path = urlsplit(self.path).path
-        if path in ('/api/session', '/api/issues'):
+        if path in ('/api/session', '/api/issues', '/api/users'):
             try:
                 store = self.server.issue_store
                 token = self.session_token()
                 if path == '/api/session':
                     return self.json_reply(200, {'user': store.user(token)}, head)
+                if path == '/api/users':
+                    current=store.user(token)
+                    if not current:
+                        return self.json_reply(401, {'error':'Sign in to continue'}, head)
+                    if current['role']!='admin':
+                        return self.json_reply(403, {'error':'Administrator access required'}, head)
+                    return self.json_reply(200, {'users':store.users()}, head)
                 query = parse_qs(urlsplit(self.path).query)
                 cursor = query.get('before', [None])[0]
                 return self.json_reply(200, store.feed(token, int(cursor) if cursor else None,
@@ -111,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if not self.allowed_host():
             return self.json_reply(403, {'error': 'Loopback Host required'})
-        if path not in ('/api/access', '/api/logout', '/api/issues', '/api/issues/read'):
+        if path not in ('/api/access', '/api/logout', '/api/issues', '/api/issues/read', '/api/users/access'):
             return self.reply(405, b'Source directory is read-only')
         expected_origin = f'http://127.0.0.1:{self.server.server_port}'
         if self.headers.get('Origin') not in (None, expected_origin) or self.headers.get('X-SST-Request') != '1':
@@ -136,6 +143,18 @@ class Handler(BaseHTTPRequestHandler):
             user = store.user(token)
             if not user:
                 return self.json_reply(401, {'error': 'Sign in to continue'})
+            if path=='/api/users/access':
+                if user['role']!='admin':
+                    return self.json_reply(403, {'error':'Administrator access required'})
+                target=payload.get('userId')
+                if target is not None:
+                    known=next((u for u in store.users() if u['id']==target),None)
+                    if type(target) is not int or not known or known['role']!='agent':
+                        raise ValueError('Choose an agent account')
+                    access=store.invite(user_id=target)
+                else:
+                    access=store.invite(payload.get('name'),'agent')
+                return self.json_reply(201, {'accessUrl':expected_origin+'/#access='+access})
             if path == '/api/issues':
                 if user['role'] != 'admin':
                     return self.json_reply(403, {'error': 'Only an administrator can publish issues'})

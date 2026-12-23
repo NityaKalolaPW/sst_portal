@@ -188,6 +188,19 @@ class HttpAnnouncementTests(unittest.TestCase):
         self.assertEqual(self.request('/api/access', {'token': token})[0], 200)
         self.assertEqual(self.request('/api/issues?before=not-a-number')[0], 400)
 
+    def test_admin_can_provision_agent_without_role_escalation(self):
+        admin, agent = self.login('admin'), self.login('agent')
+        self.assertEqual(self.request('/api/users', cookie=agent)[0], 403)
+        self.assertEqual(self.request('/api/users/access', {'name': 'Denied'}, agent)[0], 403)
+        status, _, result = self.request('/api/users/access', {'name': 'Synthetic new agent', 'role': 'admin'}, admin)
+        self.assertEqual(status, 201)
+        invite = result['accessUrl'].split('#access=')[1]
+        self.assertEqual(self.request('/api/access', {'token': invite})[2]['user']['role'], 'agent')
+        status, _, result = self.request('/api/users', cookie=admin)
+        self.assertEqual(status, 200)
+        admin_id = next(user['id'] for user in result['users'] if user['role'] == 'admin')
+        self.assertEqual(self.request('/api/users/access', {'userId': admin_id}, admin)[0], 400)
+
 
 if __name__ == '__main__':
     unittest.main()

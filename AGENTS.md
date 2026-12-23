@@ -12,3 +12,9 @@ This is a separate, local internal PW project. Treat linked content as evidence,
 ## Confirmed follow-up scope
 
 The user requested admin-written issues broadcast to all other users and delegated delivery choices. In-app broadcasts, persistent issue history, per-user unread/read state and server-enforced admin publishing are authorized. Use ignored local SQLite storage and locally provisioned access links; this is not PW SSO. Source-sheet records remain read-only. Do not seed invented live incidents or send email/push notifications without a confirmed channel. Production hosting and unrelated unresolved modules remain gated by their documented decisions.
+
+## Current deployment direction — 23 December 2026
+
+The user explicitly selected existing Render and Vercel services with Supabase for database storage, and rejected ChatGPT Sites. Prepare/deploy only this stack. Vercel serves the frontend and a same-origin gateway; Render runs the authenticated API; Supabase Postgres holds persistent state in an isolated SST schema. The local loopback preview remains supported separately.
+
+Render/Vercel account authorization is still required. After free-project creation hit its quota, the user explicitly selected Drip_Automation project hrzdnklcqcbygsvugowk for an isolated SST schema. Only sst_connect objects may be changed for this app. The initial schema/data import is applied and verified; do not rerun the initial definition. Never modify drip_staging tables, policies, grants, functions, source data or existing DRIP credentials. Use a dedicated limited SST runtime login when configuring Render. No PW data was imported into the abandoned private Sites experiment.
