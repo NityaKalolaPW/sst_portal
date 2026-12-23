@@ -1,12 +1,21 @@
 """Supabase Postgres storage for the existing issue API. No DDL on startup."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 import os
 import secrets
-import ssl
 
 from src.announcements import AccessError, digest
 from src.directory import safe_url
+
+
+def postgres_tls_options():
+    """The Supabase pooler uses its vendor CA rather than a public system CA."""
+    override = os.environ.get('PGSSLROOTCERT', '').strip()
+    ca = Path(override).expanduser() if override else Path(__file__).resolve().parent / 'certs' / 'prod-ca-2021.crt'
+    if not ca.is_file():
+        raise RuntimeError('Database CA file is missing. Check PGSSLROOTCERT or the bundled Supabase CA.')
+    return {'sslmode': 'verify-full', 'sslrootcert': str(ca.resolve())}
 
 
 class PostgresStore:
@@ -14,12 +23,9 @@ class PostgresStore:
         if pool is None:
             from psycopg.rows import dict_row
             from psycopg_pool import ConnectionPool
-            ca = os.environ.get('PGSSLROOTCERT') or ssl.get_default_verify_paths().cafile
-            if not ca:
-                raise RuntimeError('Configure PGSSLROOTCERT for verified database TLS')
             pool = ConnectionPool(dsn, min_size=0, max_size=4, timeout=10, open=False,
                                   kwargs={'row_factory': dict_row, 'prepare_threshold': None,
-                                          'sslmode': 'verify-full', 'sslrootcert': ca})
+                                          **postgres_tls_options()})
             pool.open(wait=False)
         self.pool = pool
         self.google_admin_emails = list(google_admin_emails)

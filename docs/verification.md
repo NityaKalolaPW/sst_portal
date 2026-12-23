@@ -44,3 +44,9 @@ The user reports manual Render/Vercel deployment. Native inspection confirms an 
 ## Nested Vercel API routing correction
 
 A public deployment check found single-segment `/api/session` working while `/api/auth/config` returned Vercel's NOT_FOUND response. The frontend contained the new Google login UI. The gateway now uses a fixed `api/gateway.js` entry with an explicit `/api/:path*` internal rewrite. Node assertions cover that deployment rule and forwarding nested Google start/sign-in/config, issue-read and user-access URLs without losing their paths. This fixes the missing routing declaration; deployment-time verification is recorded separately from local handler assertions.
+
+## Supabase pooler CA correction
+
+After the routing release, public config returned 200 and Google-enabled true. Login preparation still failed after the pool timeout. The user's Render logs identified `SSL error: certificate verify failed` before database authentication. Native SQL checks confirmed role membership/CONNECT and SST flow-table privileges were present. The adapter's former system-CA default omitted the Supabase database root. It now uses the bundled public provider CA with verify-full, preserving hostname verification and explicit operator CA overrides. No database schema, grants, passwords, shared SSL setting or DRIP data was changed for this fix.
+
+45 Python tests pass, including four TLS trust/override/pool regression checks, plus the Node gateway and frontend checks. A credential-free TLS handshake to the actual configured session-pooler host verified its chain/hostname using the bundled CA and negotiated TLS 1.3. A wrong expected hostname was rejected (verification error 62). The public CA provenance/fingerprint is documented in deployment/certs/README.md. These pre-authentication checks do not prove database credential correctness or actual PW Google sign-in; live login preparation must be checked after Render redeploys.

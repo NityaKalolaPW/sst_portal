@@ -38,4 +38,6 @@ The automated Python suite covers domain/hosted-domain verification, verified-em
 | Sign-in expired or already used | Click Retry Google sign-in; challenges expire in ten minutes and successful challenges are single-use. Multiple tabs may replace the challenge. |
 | Workspace service temporarily unavailable | Inspect sanitized Render logs and the SST runtime database connection/TLS. Do not change DRIP credentials or disable TLS. |
 
+For `SSL error: certificate verify failed` in the pool connection logs, deploy the release containing the bundled Supabase database CA. The adapter uses `deployment/certs/prod-ca-2021.crt` automatically with hostname verification. Leave `PGSSLROOTCERT` unset unless deliberately supplying a valid replacement CA file; an old system-CA override must be removed or corrected. This changes only the SST client's trust configuration and requires no Supabase schema, SSL-enforcement toggle or password changes.
+
 References: [Google setup and browser headers](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid), [server token verification and hosted domains](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
