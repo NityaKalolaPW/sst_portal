@@ -1,0 +1,12 @@
+{
+  "verified_on": "2026-12-23",
+  "project_ref": "hrzdnklcqcbygsvugowk",
+  "migration": "sst_connect_pw_google_login",
+  "scope": "Added two SST-only private tables and their policies/grants. No shared Supabase Auth configuration or DRIP application objects modified.",
+  "drip_catalog_before": {"fingerprint": "6314f1ac6bcf0e54a397c49706dd04eb", "items": 581},
+  "drip_catalog_after": {"fingerprint": "6314f1ac6bcf0e54a397c49706dd04eb", "items": 581},
+  "native_transaction_checks": ["single_use_flow", "identity_insert", "admin_allowlist", "admin_removal", "disabled_identity"],
+  "synthetic_rows_rolled_back": true,
+  "advisors": {"issues": [], "security": "complete", "performance": "complete", "health": "complete"},
+  "live_google_signin_verified": false
+}

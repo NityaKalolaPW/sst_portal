@@ -13,3 +13,6 @@ The 16 forms, 71 consistent escalation entries and one historical local issue ar
 A later whole-project fingerprint differed because nine Supabase-owned Storage/Realtime functions were revised in separate later transactions. Investigation found zero changed DRIP application catalog objects; the existing non-SST role-definition fingerprint still matched. The receipt retains the original immediate post-migration match and the later platform-function investigation.
 
 A dedicated, limited SST runtime login/connection still needs to be configured for Render after its account connection is available. Do not copy DRIP's application credentials or service-role key into the frontend or reuse its existing app environment.
+# PW Google login follow-up
+
+Migration `sst_connect_pw_google_login` is also applied. Its exact definition is `google_login.sql`; do not rerun it. It adds two SST-only RLS tables and their restricted grants without modifying shared Supabase Auth settings. See `google-login-verification.json` and `../../docs/google-login.md` for verification and configuration.

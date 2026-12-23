@@ -17,3 +17,7 @@ services:
         sync: false
       - key: BOOTSTRAP_ADMIN_NAME
         value: Workspace admin
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_ADMIN_EMAILS
+        sync: false

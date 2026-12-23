@@ -77,6 +77,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed_host():
             return self.reply(403, b'Loopback Host required', head=head)
         path = urlsplit(self.path).path
+        if path == '/api/auth/config':
+            return self.json_reply(200, {'googleEnabled': False, 'googleClientId': None, 'domain': 'pw.live'}, head=head)
         if path in ('/api/session', '/api/issues', '/api/users'):
             try:
                 store = self.server.issue_store

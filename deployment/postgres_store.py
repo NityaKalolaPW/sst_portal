@@ -10,7 +10,7 @@ from src.directory import safe_url
 
 
 class PostgresStore:
-    def __init__(self, dsn, pool=None):
+    def __init__(self, dsn, pool=None, google_admin_emails=()):
         if pool is None:
             from psycopg.rows import dict_row
             from psycopg_pool import ConnectionPool
@@ -22,6 +22,7 @@ class PostgresStore:
                                           'sslmode': 'verify-full', 'sslrootcert': ca})
             pool.open(wait=False)
         self.pool = pool
+        self.google_admin_emails = list(google_admin_emails)
 
     @contextmanager
     def connection(self):
@@ -34,9 +35,61 @@ class PostgresStore:
         if not isinstance(token, str) or not 20 <= len(token) <= 200:
             return None
         with self.connection() as db:
-            return db.execute('''SELECT u.id,u.name,u.role FROM sst_connect.sessions s
+            return db.execute('''SELECT u.id,u.name,
+                CASE WHEN g.google_sub IS NULL THEN u.role
+                     WHEN g.email=ANY(%s::text[]) THEN 'admin' ELSE 'agent' END AS role
+                FROM sst_connect.sessions s
                 JOIN sst_connect.users u ON u.id=s.user_id
-                WHERE s.token_hash=%s AND s.expires_at>now() AND u.active''', (digest(token),)).fetchone()
+                LEFT JOIN sst_connect.google_identities g ON g.user_id=u.id
+                WHERE s.token_hash=%s AND s.expires_at>now() AND u.active''', (self.google_admin_emails, digest(token))).fetchone()
+
+    def start_google_login(self, previous=None):
+        binding, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        with self.connection() as db:
+            db.execute('SELECT pg_advisory_xact_lock(746383421)')
+            db.execute('DELETE FROM sst_connect.google_login_flows WHERE expires_at<=now()')
+            if isinstance(previous, str) and 20 <= len(previous) <= 200:
+                db.execute('DELETE FROM sst_connect.google_login_flows WHERE binding_hash=%s', (digest(previous),))
+            if db.execute('SELECT count(*) AS count FROM sst_connect.google_login_flows').fetchone()['count'] >= 1000:
+                raise AccessError('Sign-in is busy. Please try again shortly.')
+            db.execute("INSERT INTO sst_connect.google_login_flows VALUES(%s,%s,now()+interval '10 minutes')", (digest(binding), digest(nonce)))
+        return binding, nonce
+
+    def google_login(self, binding, identity):
+        if not isinstance(binding, str) or not 20 <= len(binding) <= 200:
+            raise AccessError('Sign-in expired. Please try again.')
+        session = secrets.token_urlsafe(32)
+        with self.connection() as db:
+            flow = db.execute('''DELETE FROM sst_connect.google_login_flows
+                WHERE binding_hash=%s AND nonce_hash=%s AND expires_at>now() RETURNING binding_hash''',
+                (digest(binding), digest(identity['nonce']))).fetchone()
+            if not flow:
+                raise AccessError('Sign-in expired or already used. Please try again.')
+            # Serialize identity creation across concurrent tabs and worker processes.
+            db.execute('SELECT pg_advisory_xact_lock(746383422)')
+            known = db.execute('''SELECT g.user_id,u.active FROM sst_connect.google_identities g
+                JOIN sst_connect.users u ON u.id=g.user_id WHERE g.google_sub=%s FOR UPDATE OF u''',
+                (identity['subject'],)).fetchone()
+            if known:
+                if not known['active']:
+                    raise AccessError('Your workspace access is disabled. Contact your administrator.')
+                user_id = known['user_id']
+                # A changed/reassigned email never silently joins a different Google subject.
+                collision = db.execute('SELECT google_sub FROM sst_connect.google_identities WHERE email=%s AND google_sub<>%s',
+                                       (identity['email'], identity['subject'])).fetchone()
+                if collision:
+                    raise AccessError('This account needs administrator review before signing in.')
+                db.execute('UPDATE sst_connect.google_identities SET email=%s WHERE google_sub=%s', (identity['email'], identity['subject']))
+                db.execute('UPDATE sst_connect.users SET name=%s,role=%s WHERE id=%s', (identity['name'], identity['role'], user_id))
+            else:
+                if db.execute('SELECT google_sub FROM sst_connect.google_identities WHERE email=%s', (identity['email'],)).fetchone():
+                    raise AccessError('This account needs administrator review before signing in.')
+                user_id = db.execute('INSERT INTO sst_connect.users(name,role) VALUES(%s,%s) RETURNING id',
+                                     (identity['name'], identity['role'])).fetchone()['id']
+                db.execute('INSERT INTO sst_connect.google_identities(google_sub,user_id,email) VALUES(%s,%s,%s)',
+                           (identity['subject'], user_id, identity['email']))
+            db.execute("INSERT INTO sst_connect.sessions VALUES(%s,%s,now()+interval '12 hours')", (digest(session), user_id))
+        return session
 
     def bootstrap(self, token, expected, name):
         if not expected or not isinstance(token, str) or not secrets.compare_digest(token, expected):
@@ -85,7 +138,11 @@ class PostgresStore:
 
     def users(self):
         with self.connection() as db:
-            return db.execute('SELECT id,name,role,active FROM sst_connect.users ORDER BY id').fetchall()
+            return db.execute('''SELECT u.id,u.name,u.active,g.email,
+                CASE WHEN g.google_sub IS NULL THEN u.role
+                     WHEN g.email=ANY(%s::text[]) THEN 'admin' ELSE 'agent' END AS role
+                FROM sst_connect.users u LEFT JOIN sst_connect.google_identities g ON g.user_id=u.id ORDER BY u.id''',
+                (self.google_admin_emails,)).fetchall()
 
     def set_active(self, actor, user_id, active):
         if actor['role'] != 'admin':
@@ -93,7 +150,10 @@ class PostgresStore:
         if type(user_id) is not int or type(active) is not bool:
             raise ValueError('Invalid access change')
         with self.connection() as db:
-            target = db.execute('SELECT role FROM sst_connect.users WHERE id=%s FOR UPDATE', (user_id,)).fetchone()
+            target = db.execute('''SELECT CASE WHEN g.google_sub IS NULL THEN u.role
+                WHEN g.email=ANY(%s::text[]) THEN 'admin' ELSE 'agent' END AS role
+                FROM sst_connect.users u LEFT JOIN sst_connect.google_identities g ON g.user_id=u.id
+                WHERE u.id=%s FOR UPDATE OF u''', (self.google_admin_emails, user_id)).fetchone()
             if not target or target['role'] != 'agent':
                 raise ValueError('Only agent access can be changed here')
             db.execute('UPDATE sst_connect.users SET active=%s WHERE id=%s', (active, user_id))

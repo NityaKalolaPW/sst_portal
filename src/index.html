@@ -25,9 +25,16 @@
   <div class="workspace">
     <header><span>Workspace <span class="slash">/</span> <b id="breadcrumb">Find support</b></span><div class="header-actions"><a id="notification-link" href="#updates">Notifications <span id="unread-badge" hidden>0</span></a><span id="signed-in-name" hidden></span><button id="sign-out" class="secondary-button" type="button" hidden>Sign out</button><span class="internal">INTERNAL PW</span></div></header>
     <main id="main" tabindex="-1">
+      <section id="signin-panel" class="search-panel signin-panel" aria-labelledby="signin-title" hidden>
+        <div class="eyebrow">PW WORKSPACE</div><h2 id="signin-title">Sign in to SST Connect</h2>
+        <p>Continue with your managed <strong>@pw.live</strong> Google account.</p>
+        <div id="google-signin-button"></div>
+        <p id="signin-status" role="status" aria-live="polite"></p>
+        <button id="retry-signin" class="secondary-button" type="button" hidden>Retry Google sign-in</button>
+      </section>
       <section id="updates-view" aria-labelledby="updates-title" hidden>
         <div class="intro"><div><div class="eyebrow">TEAM ANNOUNCEMENTS</div><h1 id="updates-title">Issues &amp; updates</h1><p>Updates published by your workspace administrators.</p></div></div>
-        <div id="access-message" class="directory-note"><p>Open your private workspace access link to sign in. Your workspace administrator can provide one.</p></div>
+        <div id="access-message" class="directory-note"><p>Sign in above with your PW Google account. If your administrator provided a private access link, you can also use that link.</p></div>
         <div id="issue-live" class="update-status" role="status" aria-live="polite"></div>
         <form id="publish-issue" class="search-panel" hidden>
           <h2>Publish an issue</h2><p class="muted small">Publishing makes this update available to every user in this workspace and adds it to their unread notifications.</p>

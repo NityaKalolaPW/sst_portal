@@ -10,6 +10,71 @@ let lastFeed = '';
 let lastUnread = null;
 let publication = null;
 let searchTimer;
+let googleLibrary;
+let signInGeneration = 0;
+
+function loadGoogleLibrary() {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  if (!googleLibrary) googleLibrary = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.referrerPolicy = 'strict-origin-when-cross-origin';
+    script.onload = resolve;
+    script.onerror = () => { script.remove(); googleLibrary = null; reject(new Error('Google sign-in could not load. Check your connection and retry.')); };
+    document.head.append(script);
+  });
+  return googleLibrary;
+}
+
+async function prepareGoogleSignIn() {
+  const version = ++signInGeneration;
+  if (user) return;
+  const status = $('#signin-status'), button = $('#google-signin-button');
+  $('#signin-panel').hidden = false;
+  $('#retry-signin').hidden = true;
+  button.replaceChildren();
+  status.textContent = 'Preparing Google sign-in…';
+  try {
+    const config = await api('/api/auth/config');
+    if (user || version !== signInGeneration) return;
+    if (!config.googleEnabled) {
+      status.textContent = 'PW Google sign-in is not configured yet. Ask your workspace administrator to complete Google login setup, or use your private access link.';
+      return;
+    }
+    const [flow] = await Promise.all([api('/api/auth/google/start', {}), loadGoogleLibrary()]);
+    if (user || version !== signInGeneration) return;
+    window.google.accounts.id.initialize({client_id: config.googleClientId, nonce: flow.nonce,
+      hd: 'pw.live', auto_select: false, ux_mode: 'popup',
+      callback: async response => {
+        if (user || version !== signInGeneration) return;
+        status.textContent = 'Signing in…';
+        button.hidden = true;
+        try {
+          const result = await api('/api/auth/google', {credential: response.credential});
+          if (version !== signInGeneration) return;
+          setUser(result.user);
+          status.textContent = '';
+          await refresh();
+        } catch (error) {
+          if (version !== signInGeneration) return;
+          status.textContent = error.message;
+          $('#retry-signin').hidden = false;
+        }
+      }});
+    button.hidden = false;
+    window.google.accounts.id.renderButton(button, {theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular'});
+    status.textContent = 'Only managed @pw.live Google accounts can access this workspace.';
+    // The one-time browser challenge expires after ten minutes.
+    $('#retry-signin').hidden = false;
+  } catch (error) {
+    if (version !== signInGeneration || user) return;
+    status.textContent = error.message;
+    $('#retry-signin').hidden = false;
+  }
+}
+
+$('#retry-signin').addEventListener('click', prepareGoogleSignIn);
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -33,6 +98,9 @@ async function api(path, payload) {
 
 function setUser(next) {
   user = next;
+  signInGeneration += 1;
+  $('#signin-panel').hidden = Boolean(user);
+  if (user) $('#google-signin-button').replaceChildren();
   generation += 1;
   cursor = null;
   nextBefore = null;
@@ -48,6 +116,7 @@ function setUser(next) {
   $('#notification-link').setAttribute('aria-label', 'Notifications');
   $('#issue-feed').replaceChildren();
   window.dispatchEvent(new CustomEvent('sst:session', {detail:user}));
+  if (!user) prepareGoogleSignIn();
 }
 
 function renderFeed(data) {
@@ -156,7 +225,7 @@ $('#publish-issue').addEventListener('submit', async event => {
 });
 
 $('#sign-out').addEventListener('click', async () => {
-  try { await api('/api/logout', {}); setUser(null); $('#publish-issue').reset(); publication = null; $('#publish-status').textContent = ''; $('#issue-live').textContent = 'Signed out.'; }
+  try { await api('/api/logout', {}); window.google?.accounts?.id?.disableAutoSelect(); setUser(null); $('#publish-issue').reset(); publication = null; $('#publish-status').textContent = ''; $('#issue-live').textContent = 'Signed out.'; }
   catch (error) { $('#issue-live').textContent = error.message; }
 });
 $('#refresh-issues').addEventListener('click', refresh);
@@ -176,5 +245,5 @@ try {
   await refresh();
 } catch (error) {
   setUser(null);
-  $('#issue-live').textContent = access !== null ? error.message : 'Issue sign-in is temporarily unavailable. The source directory remains accessible.';
+  $('#issue-live').textContent = access !== null ? error.message : 'Sign-in could not be checked. Please retry.';
 }

@@ -10,7 +10,7 @@ from src.announcements import AccessError
 
 
 class Api:
-    def __init__(self, store, public_origin, proxy_secret, bootstrap_token='', admin_name='Workspace admin'):
+    def __init__(self, store, public_origin, proxy_secret, bootstrap_token='', admin_name='Workspace admin', google_login=None):
         parsed = urlsplit(public_origin)
         if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.path not in ('','/') or parsed.query or parsed.fragment:
             raise ValueError('PUBLIC_APP_ORIGIN must be the exact HTTPS Vercel origin')
@@ -20,6 +20,7 @@ class Api:
             raise ValueError('BOOTSTRAP_ADMIN_TOKEN must be at least 32 characters')
         self.store, self.origin, self.proxy_secret = store, public_origin.rstrip('/'), proxy_secret
         self.bootstrap_token, self.admin_name = bootstrap_token, admin_name
+        self.google_login = google_login
 
     def __call__(self, env, start_response):
         headers = [('Content-Type','application/json; charset=utf-8'),('Cache-Control','no-store'),
@@ -39,8 +40,9 @@ class Api:
         try:
             jar=SimpleCookie(env.get('HTTP_COOKIE',''))
             token=jar['__Host-sst_session'].value if '__Host-sst_session' in jar else None
+            google_binding=jar['__Host-sst_google'].value if '__Host-sst_google' in jar else None
         except CookieError:
-            token=None
+            token=google_binding=None
         try:
             payload={}
             if method=='POST':
@@ -54,6 +56,23 @@ class Api:
                 payload=json.loads(env['wsgi.input'].read(length))
                 if not isinstance(payload,dict):
                     raise ValueError('JSON object required')
+            if path=='/api/auth/config' and method=='GET':
+                return finish(200,{'googleEnabled':self.google_login is not None,
+                    'googleClientId':self.google_login.client_id if self.google_login else None,'domain':'pw.live'})
+            if path in ('/api/auth/google/start','/api/auth/google') and method=='POST':
+                if not self.google_login:
+                    return finish(503,{'error':'PW Google sign-in is not configured. Contact your workspace administrator.'})
+                if path.endswith('/start'):
+                    binding,nonce=self.store.start_google_login(google_binding)
+                    headers.append(('Set-Cookie',f'__Host-sst_google={binding}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=600'))
+                    return finish(200,{'nonce':nonce})
+                if not google_binding:
+                    return finish(401,{'error':'Sign-in expired. Please try again.'})
+                identity=self.google_login.identity(payload.get('credential'))
+                session=self.store.google_login(google_binding,identity)
+                headers.append(('Set-Cookie','__Host-sst_google=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'))
+                headers.append(('Set-Cookie',f'__Host-sst_session={session}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200'))
+                return finish(200,{'user':self.store.user(session)})
             if path=='/api/session' and method=='GET':
                 return finish(200,{'user':self.store.user(token)})
             if path=='/api/access' and method=='POST':
@@ -112,7 +131,7 @@ class Api:
             return finish(400,{'error':'Invalid request data'})
         except Exception:
             # Database credentials, SQL and issue contents never enter public errors.
-            return finish(503,{'error':'Workspace storage is temporarily unavailable'})
+            return finish(503,{'error':'Workspace service is temporarily unavailable. Please retry.'})
 
 
 _application=None
@@ -126,5 +145,14 @@ def application(env,start_response):
         if not origin or not secret or not dsn:
             start_response('503 Service Unavailable',[('Content-Type','application/json'),('Cache-Control','no-store')])
             return [b'{"error":"Deployment configuration is incomplete"}']
-        _application=Api(PostgresStore(dsn),origin,secret,os.environ.get('BOOTSTRAP_ADMIN_TOKEN',''),os.environ.get('BOOTSTRAP_ADMIN_NAME','Workspace admin'))
+        from deployment.google_login import GoogleLogin
+        client_id=os.environ.get('GOOGLE_CLIENT_ID','').strip()
+        admins=os.environ.get('GOOGLE_ADMIN_EMAILS','')
+        try:
+            google=GoogleLogin(client_id,admins) if client_id else None
+        except ValueError:
+            start_response('503 Service Unavailable',[('Content-Type','application/json'),('Cache-Control','no-store')])
+            return [b'{"error":"Google login configuration is incomplete. Check GOOGLE_CLIENT_ID and GOOGLE_ADMIN_EMAILS on Render."}']
+        store=PostgresStore(dsn,google_admin_emails=google.admin_emails if google else ())
+        _application=Api(store,origin,secret,os.environ.get('BOOTSTRAP_ADMIN_TOKEN',''),os.environ.get('BOOTSTRAP_ADMIN_NAME','Workspace admin'),google_login=google)
     return _application(env,start_response)

@@ -2,6 +2,8 @@
 
 Selected by the user on 22–23 December 2026. No use of ChatGPT Sites for the requested deployment.
 
+**Latest status:** The user now reports completing manual Render/Vercel deployment. The GitHub source is NityaKalolaPW/sst_portal, branch main. PW Google login and its SST-only migration are implemented; follow [Google login setup](google-login.md) for the two additional Render variables and the Google Web client's authorized production origin. The earlier preparation status below remains historical; no live Google sign-in or host URL verification has yet been completed by this agent.
+
 ## Prepared implementation
 
 Vercel serves the six explicitly selected UI assets from dist/. Its Node gateway forwards only /api/ GET/POST requests to the configured HTTPS Render origin. It preserves same-origin session cookies, replaces any client-supplied proxy secret, forwards the real Origin, bounds request size, refuses redirects and returns sanitized failures. No runtime records or secrets enter the frontend build.

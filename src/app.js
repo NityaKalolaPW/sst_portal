@@ -119,7 +119,7 @@ function render() {
       not_imported: ['Directory not available yet', 'No source records have been loaded in this preview.'],
       unavailable: ['Directory could not be loaded', 'Please check the local preview and reload the page.'],
       available: ['No matching results', 'Try a different search term or clear the filters.'],
-      sign_in_required: ['Sign in to SST Connect', 'Open your private workspace access link to view the internal directory.']
+      sign_in_required: ['Your internal directory', 'Sign in above with your PW account to view forms and escalation contacts.']
     };
     const [title, description] = messages[state] || messages.unavailable;
     const empty = node('div', 'empty');
