@@ -2,6 +2,8 @@
 
 The user selected managed Google Workspace accounts at exactly `pw.live`. A Google Identity Services popup returns an ID token to a same-origin JSON endpoint. Render verifies it using `google-auth` with a fixed Google Web client audience, then checks issuer, verified email, exact hosted domain, email suffix and a single-use browser-bound nonce. Google credentials and tokens are never written to localStorage, source files, issue records or logs. Only the established short-lived HttpOnly SST session cookie is used after login.
 
+The session cookie is `Secure`, `HttpOnly`, host-only (`__Host-`) and `SameSite=None` for browser-managed Google popup/FedCM handoff compatibility. Every state-changing API call still requires the exact production `Origin` and a same-origin request marker at both Vercel and Render.
+
 ## Required setup
 
 1. In a Google Cloud project approved for this PW app, open Google Auth Platform and create/select an OAuth client of type **Web application**. Configure the app branding and audience. Use Internal when the project belongs to the PW Workspace organization and the option is available. Otherwise configure the approved external/test audience and any required test users or Workspace app approval before rollout.

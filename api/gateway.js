@@ -66,7 +66,7 @@ function createHandler({config = process.env, fetcher = fetch} = {}) {
         // Headers.get() may join multiple cookies with commas. Split only at
         // the starts of this service's cookie names, so Expires commas (if
         // ever added upstream) are not mistaken for cookie boundaries.
-        if (cookie) cookies = cookie.split(/,\s*(?=__Host-sst-(?:session|google)=)/);
+        if (cookie) cookies = cookie.split(/,\s*(?=__Host-sst_(?:session|google)=)/);
       }
       if (cookies.length) res.setHeader('Set-Cookie', cookies);
       res.end(Buffer.from(await upstream.arrayBuffer()));

@@ -45,7 +45,7 @@ class DeploymentApiTests(unittest.TestCase):
         self.assertEqual(result['user']['role'],role)
         self.assertIn('HttpOnly',headers['Set-Cookie'])
         self.assertIn('Secure',headers['Set-Cookie'])
-        self.assertIn('SameSite=Strict',headers['Set-Cookie'])
+        self.assertIn('SameSite=None',headers['Set-Cookie'])
         self.assertTrue(headers['Set-Cookie'].startswith('__Host-sst_session='))
         return headers['Set-Cookie'].split(';')[0]
 

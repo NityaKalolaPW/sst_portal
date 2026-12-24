@@ -75,7 +75,7 @@ class Api:
                 # naturally so the proxy only has to forward the session cookie.
                 # Some serverless fetch runtimes combine multiple Set-Cookie
                 # headers, which can make browsers reject the session cookie.
-                headers.append(('Set-Cookie',f'__Host-sst_session={session}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200'))
+                headers.append(('Set-Cookie',f'__Host-sst_session={session}; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=43200'))
                 return finish(200,{'user':self.store.user(session)})
             if path=='/api/session' and method=='GET':
                 # This boolean helps distinguish a browser cookie-delivery
@@ -87,11 +87,11 @@ class Api:
                 session=self.store.bootstrap(access,self.bootstrap_token,self.admin_name) if self.bootstrap_token else None
                 if not session:
                     session=self.store.redeem(access)
-                headers.append(('Set-Cookie',f'__Host-sst_session={session}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200'))
+                headers.append(('Set-Cookie',f'__Host-sst_session={session}; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=43200'))
                 return finish(200,{'user':self.store.user(session)})
             if path=='/api/logout' and method=='POST':
                 self.store.logout(token)
-                headers.append(('Set-Cookie','__Host-sst_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'))
+                headers.append(('Set-Cookie','__Host-sst_session=; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=0'))
                 return finish(200,{'ok':True})
             user=self.store.user(token)
             if not user:
