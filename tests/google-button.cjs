@@ -5,7 +5,7 @@ const vm = require('node:vm');
 
 (async () => {
   const elements = new Map(), timers = new Map(), requests = [];
-  let configuration, button, timerId = 0;
+  let configuration, button, timerId = 0, authenticated = false;
   const element = () => ({hidden:false, textContent:'', value:'', checked:false,
     classList:{add(){},remove(){}}, append(){}, replaceChildren(){},
     addEventListener(){}, setAttribute(){}, getBoundingClientRect(){return {width:300};}});
@@ -22,9 +22,10 @@ const vm = require('node:vm');
     clearTimeout(id){timers.delete(id);},setInterval(){},
     fetch:async(path,options)=>{
       requests.push({path,options});
-      const data = path==='/api/session' ? {user:null} : path==='/api/auth/config' ? {googleEnabled:true,googleClientId:'synthetic.apps.googleusercontent.com'} :
+      if (path==='/api/auth/google') authenticated = true;
+      const data = path==='/api/session' ? {user:authenticated ? {id:1,name:'Synthetic Agent',role:'agent'} : null} : path==='/api/auth/config' ? {googleEnabled:true,googleClientId:'synthetic.apps.googleusercontent.com'} :
         path==='/api/auth/google/start' ? {nonce:'synthetic-browser-nonce-1234567890'} :
-        path==='/api/auth/google' ? {user:{name:'Synthetic Agent',role:'agent'}} : {items:[],unreadCount:0,nextBefore:null};
+        path==='/api/auth/google' ? {user:{id:1,name:'Synthetic Agent',role:'agent'}} : {items:[],unreadCount:0,nextBefore:null};
       return {ok:true,json:async()=>data};
     }};
   const source=fs.readFileSync('src/announcements.js','utf8').replace('export {user as sessionUser};','');

@@ -34,13 +34,32 @@ class GoogleIdentityTests(unittest.TestCase):
         self.assertEqual(result['email'], 'owner@pw.live')
         self.assertEqual(result['subject'], 'synthetic-google-sub')
 
+    def test_pw_email_is_trimmed_and_case_normalized(self):
+        result = self.auth(claims(email='  NAME@PW.LIVE  ')).identity('synthetic-credential-token')
+        self.assertEqual(result['email'], 'name@pw.live')
+        self.assertTrue(GoogleLogin.pw_email(' NAME@PW.LIVE '))
+
     def test_unmanaged_unverified_wrong_domain_audience_or_issuer_rejected(self):
-        for change in ({'hd': None}, {'hd': 'other.example'}, {'email': 'fake@pw.live.attacker.example'},
+        for change in ({'hd': 'other.example'}, {'email': 'fake@pw.live.attacker.example'},
+                       {'email': 'user@pw.live.evil.com'}, {'email': 'user@fake-pw.live'},
                        {'email': 'outsider@gmail.com'}, {'email_verified': False}, {'email_verified': 'true'},
                        {'aud': 'another-client'}, {'iss': 'https://untrusted.example'},
                        {'sub': ''}, {'nonce': None}):
             with self.subTest(change=change), self.assertRaises(AccessError):
                 self.auth(claims(**change)).identity('synthetic-credential-token')
+
+    def test_verified_pw_email_does_not_depend_on_optional_hosted_domain_claim(self):
+        identity = self.auth(claims(hd=None)).identity('synthetic-credential-token')
+        self.assertEqual(identity['email'], 'agent@pw.live')
+
+    def test_missing_or_null_email_is_rejected_without_crashing(self):
+        missing = claims()
+        del missing['email']
+        for verified in (missing, claims(email=None), claims(email=12)):
+            with self.subTest(email=verified.get('email')), self.assertRaises(AccessError):
+                self.auth(verified).identity('synthetic-credential-token')
+        with self.assertRaises(AccessError):
+            GoogleLogin(CLIENT, 'owner@pw.live', verifier=lambda *_: None).identity('synthetic-credential-token')
 
     def test_invalid_credentials_and_library_failures_do_not_create_identity(self):
         for credential in (None, {}, 'short', 'x' * 16385):
@@ -162,6 +181,26 @@ class GoogleTransportTests(unittest.TestCase):
         self.store.flows[key] = (NONCE, 0)
         self.assertEqual(self.request('/api/auth/google', payload, cookie)[0], 401)
         self.assertEqual(len(self.store.users()), 0)
+
+    def test_non_pw_email_is_rejected_before_user_identity_or_session_is_created(self):
+        for email, verified in (('outsider@gmail.com', True), ('user@pw.live.evil.com', True),
+                                ('user@fake-pw.live', True), ('agent@pw.live', False)):
+            with self.subTest(email=email):
+                self.verified = claims(email=email, email_verified=verified)
+                cookie = self.begin()
+                status, headers, _ = self.request('/api/auth/google', {'credential': 'synthetic-credential-token'}, cookie)
+                self.assertEqual(status, 401)
+                self.assertEqual(self.store.users(), [])
+                self.assertEqual(self.store.identities, {})
+                self.assertFalse(any(name == 'Set-Cookie' and value.startswith('__Host-sst_session=')
+                                     for name, value in headers))
+
+    def test_session_endpoint_reports_cookie_presence_without_returning_cookie(self):
+        _, _, result = self.request('/api/session', cookie='__Host-sst_session=synthetic-session-token')
+        self.assertTrue(result['sessionCookiePresent'])
+        self.assertNotIn('synthetic-session-token', json.dumps(result))
+        _, _, result = self.request('/api/session')
+        self.assertFalse(result['sessionCookiePresent'])
 
     def test_explicit_admin_repeat_login_and_disabled_account(self):
         self.verified = claims(email='owner@pw.live')

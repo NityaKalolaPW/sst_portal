@@ -30,21 +30,30 @@ class GoogleLogin:
 
     @staticmethod
     def pw_email(email):
-        return isinstance(email, str) and bool(re.fullmatch(r'[^\s@]+@pw\.live', email)) and len(email) <= 254
+        if not isinstance(email, str):
+            return False
+        normalized = email.strip().lower()
+        return len(normalized) <= 254 and bool(re.fullmatch(r'[^\s@]+@pw\.live', normalized))
 
     def identity(self, credential):
         if not isinstance(credential, str) or not 20 <= len(credential) <= 16384:
             raise AccessError('Google sign-in was not completed. Please try again.')
         try:
             claims = self.verifier(credential, self.client_id)
-        except ValueError:
+        except Exception:
             raise AccessError('Google sign-in could not be verified. Please try again.') from None
-        email = claims.get('email', '').lower() if isinstance(claims.get('email'), str) else ''
+        if not isinstance(claims, dict):
+            raise AccessError('Google sign-in could not be verified. Please try again.')
+        raw_email = claims.get('email')
+        email = raw_email.strip().lower() if isinstance(raw_email, str) else ''
+        hosted_domain = claims.get('hd')
         if (claims.get('iss') not in ('accounts.google.com', 'https://accounts.google.com')
                 or claims.get('aud') != self.client_id
                 or claims.get('email_verified') is not True
-                or claims.get('hd') != DOMAIN or not self.pw_email(email)):
-            raise AccessError('Use your managed @pw.live Google Workspace account to sign in.')
+                or not self.pw_email(email)
+                or (hosted_domain is not None and
+                    (not isinstance(hosted_domain, str) or hosted_domain.strip().lower() != DOMAIN))):
+            raise AccessError('Only @pw.live Google accounts are allowed to sign in.')
         subject, nonce = claims.get('sub'), claims.get('nonce')
         if (not isinstance(subject, str) or not 1 <= len(subject) <= 255
                 or not isinstance(nonce, str) or not 20 <= len(nonce) <= 200):

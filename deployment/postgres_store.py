@@ -47,7 +47,9 @@ class PostgresStore:
                 FROM sst_connect.sessions s
                 JOIN sst_connect.users u ON u.id=s.user_id
                 LEFT JOIN sst_connect.google_identities g ON g.user_id=u.id
-                WHERE s.token_hash=%s AND s.expires_at>now() AND u.active''', (self.google_admin_emails, digest(token))).fetchone()
+                WHERE s.token_hash=%s AND s.expires_at>now() AND u.active
+                  AND (g.google_sub IS NULL OR lower(trim(g.email)) ~ '^[^[:space:]@]+@pw[.]live$')''',
+                (self.google_admin_emails, digest(token))).fetchone()
 
     def start_google_login(self, previous=None):
         binding, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)

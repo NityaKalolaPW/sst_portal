@@ -1,6 +1,6 @@
 # PW Google login
 
-The user selected managed Google Workspace accounts at exactly `pw.live`. A Google Identity Services popup returns an ID token to a same-origin JSON endpoint. Render verifies it using `google-auth` with a fixed Google Web client audience, then checks issuer, verified email, exact hosted domain, email suffix and a single-use browser-bound nonce. Google credentials and tokens are never written to localStorage, source files, issue records or logs. Only the established short-lived HttpOnly SST session cookie is used after login.
+The user selected managed Google Workspace accounts at exactly `pw.live`. A Google Identity Services popup returns an ID token to a same-origin JSON endpoint. Render verifies it using `google-auth` with a fixed Google Web client audience, then normalizes the email with trim/lowercase and requires `email_verified is True` plus an exact `@pw.live` suffix. A mismatching hosted-domain claim is rejected when Google supplies one; the `hd` request option remains a UX hint. Protected Postgres session lookups repeat the exact domain check for linked Google identities. Google credentials and tokens are never written to localStorage, source files, issue records or logs.
 
 The session cookie is `Secure`, `HttpOnly`, host-only (`__Host-`) and `SameSite=None` for browser-managed Google popup/FedCM handoff compatibility. Every state-changing API call still requires the exact production `Origin` and a same-origin request marker at both Vercel and Render.
 
