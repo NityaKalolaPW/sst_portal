@@ -39,8 +39,8 @@ The scheduler uses the existing GitHub repository; the frontend/backend remain o
 - A drop exceeding 20% in batch/group/category counts from the last successful run blocks publication for manual review.
 - Missing batches remain stored with their previous `last_seen_run`; absence does not imply inactive. Compare against the latest successful run when identifying currently observed records.
 - Updates and the success marker share one database transaction/advisory lock. A rerun cannot duplicate batch IDs. A new observation refreshes last-seen even when business fields are unchanged.
-- This version provides job/DB logs, not a frontend sync-status screen or complete per-change price history. Supabase RLS restricts these new tables to the existing SST backend role; browser roles get no access.
-- The authenticated workspace has a read-only **Batch lookup** screen with search and pagination over the most recent successful public snapshot. It shows source-listed fields and a link back to the public PW batch page. It does not claim enrolment availability or purchase eligibility.
+- The authenticated workspace has a read-only **Batch lookup** screen with search and pagination over the most recent successful public snapshot. It shows source-listed fields, last successful sync time, a failed-latest-attempt notice, and a link back to the public PW batch page. It does not claim enrolment availability or purchase eligibility.
+- Per-change history and an admin recovery control are still absent. Failed attempts do not replace the latest successful snapshot.
 
 Advisors reported informational unused-index notices for the new indexes (expected before the first real run); retain the foreign-key/status lookup indexes. Other findings refer to existing objects and are outside this change. [Unused-index advisor reference](https://supabase.com/docs/guides/database/database-linter?lint=0005_unused_index).
 

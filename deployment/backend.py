@@ -94,6 +94,8 @@ class Api:
             if path=='/api/batches' and method=='GET':
                 query=parse_qs(env.get('QUERY_STRING',''))
                 return finish(200,self.store.catalog_batches(query.get('q',[''])[0],int(query.get('offset',['0'])[0])))
+            if path=='/api/catalog/status' and method=='GET':
+                return finish(200,self.store.catalog_status())
             if path=='/api/issues' and method=='GET':
                 query=parse_qs(env.get('QUERY_STRING',''))
                 before=query.get('before',[None])[0]

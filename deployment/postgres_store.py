@@ -260,3 +260,18 @@ class PostgresStore:
                 FROM sst_connect.catalog_batches WHERE {where} ORDER BY lower(name),batch_id LIMIT %s OFFSET %s''',
                 [*params,limit,offset]).fetchall()
         return {'items':rows,'total':total,'offset':offset,'limit':limit}
+
+    def catalog_status(self):
+        with self.connection() as db:
+            latest=db.execute('''SELECT status,started_at,finished_at,error_code,summary
+                FROM sst_connect.catalog_sync_runs ORDER BY started_at DESC LIMIT 1''').fetchone()
+            success=db.execute('''SELECT finished_at,summary FROM sst_connect.catalog_sync_runs
+                WHERE status='success' ORDER BY finished_at DESC LIMIT 1''').fetchone()
+            count=db.execute('SELECT count(*) AS count FROM sst_connect.catalog_batches').fetchone()['count']
+        def iso(value): return value.isoformat() if value else None
+        return {'batchCount':count,
+            'latestAttempt':({'status':latest['status'],'startedAt':iso(latest['started_at']),
+                'finishedAt':iso(latest['finished_at']),'errorCode':latest['error_code']}
+                if latest else None),
+            'lastSuccess':({'finishedAt':iso(success['finished_at']),'summary':success['summary']}
+                if success else None)}

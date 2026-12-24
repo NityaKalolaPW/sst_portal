@@ -169,6 +169,7 @@ async function loadBatches() {
   const request = ++batchRequest;
   $('#batch-status').textContent = 'Loading active batches…';
   $('#batch-results').replaceChildren();
+  loadCatalogStatus(request);
   const params = new URLSearchParams({q: $('#batch-search').value.trim(), offset: String(batchOffset)});
   try {
     const response = await fetch(`/api/batches?${params}`, {cache: 'no-store'});
@@ -199,6 +200,27 @@ async function loadBatches() {
     $('#batch-results').replaceChildren(...cards);
   } catch {
     if (request === batchRequest) $('#batch-status').textContent = 'Batch catalog could not be loaded. Please try again.';
+  }
+}
+async function loadCatalogStatus(request) {
+  try {
+    const response = await fetch('/api/catalog/status', {cache: 'no-store'});
+    if (request !== batchRequest || !response.ok) return;
+    const status = await response.json();
+    const last = status.lastSuccess;
+    const latest = status.latestAttempt;
+    if (!last) {
+      $('#catalog-sync-status').textContent = latest?.status === 'failed'
+        ? `No successful catalog sync yet. Latest attempt failed (${latest.errorCode || 'see Actions log'}).`
+        : 'No successful catalog sync yet. Batch data will appear after the first successful run.';
+      return;
+    }
+    const summary = last.summary || {};
+    const count = Number.isInteger(summary.activeBatches) ? summary.activeBatches.toLocaleString() : status.batchCount.toLocaleString();
+    const note = latest?.status === 'failed' ? ' Latest attempt failed; showing the previous successful snapshot.' : '';
+    $('#catalog-sync-status').textContent = `Last successful sync: ${observed(last.finishedAt)} · ${count} active batches.${note}`;
+  } catch {
+    if (request === batchRequest) $('#catalog-sync-status').textContent = 'Catalog sync status is temporarily unavailable.';
   }
 }
 $('#batch-search-button').addEventListener('click', () => { batchOffset = 0; loadBatches(); });
