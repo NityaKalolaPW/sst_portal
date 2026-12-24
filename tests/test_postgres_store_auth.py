@@ -36,7 +36,7 @@ class PostgresSessionDomainTests(unittest.TestCase):
         store = PostgresStore('unused-synthetic-dsn', pool=FakePool(db))
         self.assertIsNone(store.user('synthetic-session-token'))
         self.assertIn("lower(trim(g.email)) ~ '^[^[:space:]@]+@pw[.]live$'", db.user_query)
-        self.assertIn('g.google_sub IS NULL OR', db.user_query)
+        self.assertIn('g.google_sub IS NOT NULL', db.user_query)
 
 
 if __name__ == '__main__':

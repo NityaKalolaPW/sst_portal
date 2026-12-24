@@ -83,6 +83,8 @@ class Api:
                 # the bearer value or any account data.
                 return finish(200,{'user':self.store.user(token),'sessionCookiePresent':bool(token)})
             if path=='/api/access' and method=='POST':
+                if self.google_login:
+                    return finish(403,{'error':'Only @pw.live Google accounts are allowed to sign in.'})
                 access=payload.get('token')
                 session=self.store.bootstrap(access,self.bootstrap_token,self.admin_name) if self.bootstrap_token else None
                 if not session:
@@ -118,10 +120,12 @@ class Api:
             if path=='/api/users' and method=='GET':
                 if user['role']!='admin':
                     return finish(403,{'error':'Administrator access required'})
-                return finish(200,{'users':self.store.users()})
+                return finish(200,{'users':self.store.users(),'googleLoginEnabled':self.google_login is not None})
             if path=='/api/users/access' and method=='POST':
                 if user['role']!='admin':
                     return finish(403,{'error':'Administrator access required'})
+                if self.google_login:
+                    return finish(403,{'error':'Agents must sign in with their verified @pw.live Google account.'})
                 target=payload.get('userId')
                 if target is not None:
                     known=next((u for u in self.store.users() if u['id']==target),None)

@@ -164,6 +164,7 @@ class GoogleTransportTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result['user']['role'], 'agent')
         self.assertEqual(len([value for key, value in headers if key == 'Set-Cookie']), 1)
+        self.assertIn('SameSite=None', next(value for key, value in headers if key == 'Set-Cookie'))
         session = next(value.split(';')[0] for key, value in headers if key == 'Set-Cookie' and value.startswith('__Host-sst_session='))
         self.assertEqual(self.request('/api/directory', cookie=session)[0], 200)
         self.assertEqual(self.request('/api/auth/google', {'credential': 'synthetic-credential-token'}, cookie)[0], 401)
@@ -194,6 +195,19 @@ class GoogleTransportTests(unittest.TestCase):
                 self.assertEqual(self.store.identities, {})
                 self.assertFalse(any(name == 'Set-Cookie' and value.startswith('__Host-sst_session=')
                                      for name, value in headers))
+
+    def test_google_only_mode_rejects_invite_sessions_and_access_links(self):
+        status, headers, _ = self.request('/api/access', {'token': 'synthetic-invite-token'})
+        self.assertEqual(status, 403)
+        self.assertFalse(any(name == 'Set-Cookie' for name, _ in headers))
+        self.verified = claims(email='owner@pw.live')
+        binding = self.begin()
+        status, headers, user = self.request('/api/auth/google', {'credential': 'synthetic-credential-token'}, binding)
+        self.assertEqual(status, 200)
+        session = next(value.split(';')[0] for key, value in headers if key == 'Set-Cookie' and value.startswith('__Host-sst_session='))
+        status, _, _ = self.request('/api/users/access', {'name': 'Unlinked agent'}, session)
+        self.assertEqual(status, 403)
+        self.assertEqual(len(self.store.users()), 1)
 
     def test_session_endpoint_reports_cookie_presence_without_returning_cookie(self):
         _, _, result = self.request('/api/session', cookie='__Host-sst_session=synthetic-session-token')

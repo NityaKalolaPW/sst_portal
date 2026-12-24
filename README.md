@@ -23,7 +23,7 @@ After starting the server, open [local preview](http://127.0.0.1:8765). Stop wit
 - Search over names, purposes, contacts and notes; group/fill-by filters; original source tab/row links, observation timestamps and keyboard-friendly details.
 - Source snapshots, real contacts and all 43 response topics stay in ignored local files. Response publication is deferred.
 - Admin issue publishing, persistent shared issue history, individual read/unread notifications, issue search and unread filtering. Publishing is protected by server-side admin roles; see [access setup and notification behavior](docs/announcements.md).
-- Admin agent provisioning and reissuing private access links in the User access screen. The Render backend also supports deactivation/restoration through its Postgres store.
+- Admin user access management. Hosted Google mode creates Agent accounts on first verified `@pw.live` sign-in, assigns Admin only through the Render email allowlist, and supports deactivation/restoration. Local preview retains private access links.
 - Managed PW Google sign-in with server-verified identity, single-use browser challenges, stable Google subject mapping, automatic Agent accounts and an explicit administrator email allowlist. Returning users keep the same account and notification history. This is enabled on the Render entry point; the loopback preview retains private access links.
 
 Source-consistent means consistent with the read directory, not business approval. Form/tracker destination access was not independently tested. This is a snapshot, not live sync.

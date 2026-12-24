@@ -21,7 +21,7 @@ Google subjects, not email addresses or names, identify returning accounts. Exis
 
 For Google identities, current role resolution checks the configured administrator allowlist on every session lookup. Removing an email from that configuration and redeploying removes its Google admin privilege, including existing sessions on the new deployment. Deactivation revokes active sessions and unused invites; subsequent Google sign-in is denied until restored. A changed Google subject reusing an existing email is held for administrator review rather than inheriting the old account. Sessions last 12 hours; users sign in with Google again after expiry.
 
-Legacy administrator-issued access links remain available for existing accounts/recovery. Google users do not need invitations. The one-time bootstrap link is optional legacy setup; Google administrators are chosen explicitly by GOOGLE_ADMIN_EMAILS instead. Do not keep an unused bootstrap token once Google admin access has been verified.
+When Render Google login is enabled, legacy access-link redemption and creation are disabled, and protected sessions must have a mapped, verified `@pw.live` Google identity. An old unlinked or non-PW session is rejected by the protected-session query. Agents are created when they first sign in with Google; Admin role is controlled by `GOOGLE_ADMIN_EMAILS`. The local preview, which does not enable Google login, retains its private access-link flow.
 
 ## Database isolation and checks
 
