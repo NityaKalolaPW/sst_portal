@@ -78,7 +78,10 @@ class Api:
                 headers.append(('Set-Cookie',f'__Host-sst_session={session}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200'))
                 return finish(200,{'user':self.store.user(session)})
             if path=='/api/session' and method=='GET':
-                return finish(200,{'user':self.store.user(token)})
+                # This boolean helps distinguish a browser cookie-delivery
+                # problem from a token/session lookup problem without exposing
+                # the bearer value or any account data.
+                return finish(200,{'user':self.store.user(token),'sessionCookiePresent':bool(token)})
             if path=='/api/access' and method=='POST':
                 access=payload.get('token')
                 session=self.store.bootstrap(access,self.bootstrap_token,self.admin_name) if self.bootstrap_token else None

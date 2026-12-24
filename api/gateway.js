@@ -59,8 +59,8 @@ function createHandler({config = process.env, fetcher = fetch} = {}) {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       let cookies = typeof upstream.headers.getSetCookie === 'function' ? upstream.headers.getSetCookie() : [];
       // Some fetch implementations expose getSetCookie() but return an empty
-      // list for upstream responses. The fallback is safe because the auth
-      // success response now emits exactly one cookie.
+      // list for upstream responses. The fallback below preserves both SST
+      // cookies if an older backend still emits the challenge-clear header.
       if (!cookies.length) {
         const cookie = upstream.headers.get('set-cookie');
         // Headers.get() may join multiple cookies with commas. Split only at

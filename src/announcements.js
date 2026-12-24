@@ -65,7 +65,13 @@ async function prepareGoogleSignIn() {
           // the browser accepted the HttpOnly cookie and the API can read it.
           const confirmed = await api('/api/session');
           if (version !== signInGeneration) return;
-          if (!confirmed.user || confirmed.user.id !== result.user?.id) {
+          if (!confirmed.user && !confirmed.sessionCookiePresent) {
+            throw new Error('Google sign-in completed, but the browser did not send the session cookie back to Render. Check that this tab is on https://sst-connect-ten.vercel.app and retry.');
+          }
+          if (!confirmed.user) {
+            throw new Error('Google sign-in completed and Render received a session cookie, but could not find an active session in Supabase. The login session write and lookup need investigation.');
+          }
+          if (confirmed.user.id !== result.user?.id) {
             throw new Error('Google sign-in completed, but the workspace session was not saved. Please retry; if this repeats, the Render API deployment needs attention.');
           }
           setUser(confirmed.user);
