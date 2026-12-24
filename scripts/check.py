@@ -55,3 +55,4 @@ console.log('Browser JavaScript syntax and search assertions: passed');
 """.replace('MODULE', module)
 subprocess.run([node, '--input-type=module'], input=script.encode('utf-8'), check=True)
 subprocess.run([node,'--input-type=commonjs'],input=(ROOT/'tests/gateway.cjs').read_bytes(),check=True,cwd=ROOT)
+subprocess.run([node, str(ROOT/'tests/google-button.cjs')], check=True, cwd=ROOT)

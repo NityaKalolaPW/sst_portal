@@ -12,6 +12,8 @@ let publication = null;
 let searchTimer;
 let googleLibrary;
 let signInGeneration = 0;
+let signInWatchdog;
+let signInExpiry;
 
 function loadGoogleLibrary() {
   if (window.google?.accounts?.id) return Promise.resolve();
@@ -29,6 +31,8 @@ function loadGoogleLibrary() {
 
 async function prepareGoogleSignIn() {
   const version = ++signInGeneration;
+  clearTimeout(signInWatchdog);
+  clearTimeout(signInExpiry);
   if (user) return;
   const status = $('#signin-status'), button = $('#google-signin-button');
   $('#login-layout').hidden = false;
@@ -47,8 +51,11 @@ async function prepareGoogleSignIn() {
     if (user || version !== signInGeneration) return;
     window.google.accounts.id.initialize({client_id: config.googleClientId, nonce: flow.nonce,
       hd: 'pw.live', auto_select: false, ux_mode: 'popup',
+      use_fedcm_for_button: true, button_auto_select: false,
       callback: async response => {
         if (user || version !== signInGeneration) return;
+        clearTimeout(signInWatchdog);
+        clearTimeout(signInExpiry);
         status.textContent = 'Signing in…';
         button.hidden = true;
         try {
@@ -64,10 +71,29 @@ async function prepareGoogleSignIn() {
         }
       }});
     button.hidden = false;
-    window.google.accounts.id.renderButton(button, {theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular'});
+    window.google.accounts.id.renderButton(button, {
+      theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular',
+      width: String(Math.max(180, Math.min(320, Math.floor(button.getBoundingClientRect().width)))),
+      click_listener: () => {
+        if (user || version !== signInGeneration) return;
+        clearTimeout(signInWatchdog);
+        status.textContent = 'Choose your PW account in the Google sign-in dialog.';
+        signInWatchdog = setTimeout(() => {
+          if (user || version !== signInGeneration) return;
+          status.textContent = 'If the account chooser did not open, allow Google sign-in and pop-ups for this site in your browser, then retry.';
+          $('#retry-signin').hidden = false;
+        }, 20000);
+      }
+    });
     status.textContent = 'Only managed @pw.live Google accounts can access this workspace.';
-    // The one-time browser challenge expires after ten minutes.
-    $('#retry-signin').hidden = false;
+    // Stop accepting clicks before the ten-minute server challenge expires.
+    signInExpiry = setTimeout(() => {
+      if (user || version !== signInGeneration) return;
+      clearTimeout(signInWatchdog);
+      button.hidden = true;
+      status.textContent = 'This sign-in request has expired. Retry to start a fresh request.';
+      $('#retry-signin').hidden = false;
+    }, 9 * 60000);
   } catch (error) {
     if (version !== signInGeneration || user) return;
     status.textContent = error.message;
@@ -98,6 +124,8 @@ async function api(path, payload) {
 }
 
 function setUser(next) {
+  clearTimeout(signInWatchdog);
+  clearTimeout(signInExpiry);
   user = next;
   document.body.classList.remove('session-loading');
   $('#workspace-shell').hidden = !user;

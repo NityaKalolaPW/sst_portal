@@ -41,3 +41,9 @@ The automated Python suite covers domain/hosted-domain verification, verified-em
 For `SSL error: certificate verify failed` in the pool connection logs, deploy the release containing the bundled Supabase database CA. The adapter uses `deployment/certs/prod-ca-2021.crt` automatically with hostname verification. Leave `PGSSLROOTCERT` unset unless deliberately supplying a valid replacement CA file; an old system-CA override must be removed or corrected. This changes only the SST client's trust configuration and requires no Supabase schema, SSL-enforcement toggle or password changes.
 
 References: [Google setup and browser headers](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid), [server token verification and hosted domains](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
+
+## Browser button recovery
+
+Google button initialization opts into Google's supported FedCM button mode for compatible Chrome browsers; automatic account selection is disabled. Other browsers use the Google library's supported behaviour. The official `click_listener` shows chooser instructions immediately, with retry guidance after 20 seconds if no credential arrives. This timer reports a possible blocked/dismissed chooser, not a confirmed root cause. The sign-in challenge is hidden before its server expiry and a fresh challenge is obtained on retry. The Google credential still goes through the existing server verifier, managed-domain and single-use nonce checks.
+
+The production COOP header was verified as `same-origin-allow-popups`. No authenticated browser session was available to reproduce the user's device failure; a real Google sign-in remains a manual acceptance check. [Google FedCM button and click listener reference](https://developers.google.com/identity/gsi/web/reference/js-reference).
