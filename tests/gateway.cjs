@@ -28,6 +28,9 @@ async function main(){
  assert.equal((await invoke(handler,{method:'POST',headers:{origin:'https://attacker.example','x-sst-request':'1'},body:{}})).status,403);
  const fallbackCookie=await invoke(createHandler({config,fetcher:async()=>({status:200,headers:{getSetCookie:()=>[],get:key=>key==='set-cookie'?'__Host-sst_session=fallback; Path=/; Secure; HttpOnly':key==='content-type'?'application/json':null},arrayBuffer:async()=>new Uint8Array()})}));
  assert.equal(fallbackCookie.headers['set-cookie'],'__Host-sst_session=fallback; Path=/; Secure; HttpOnly');
+ const pairedCookies=['__Host-sst_google=; Path=/; Secure; Max-Age=0','__Host-sst_session=fallback; Path=/; Secure; HttpOnly'];
+ const pairedFallback=await invoke(createHandler({config,fetcher:async()=>({status:200,headers:{getSetCookie:()=>[],get:key=>key==='set-cookie'?pairedCookies.join(', '):key==='content-type'?'application/json':null},arrayBuffer:async()=>new Uint8Array()})}));
+ assert.deepEqual(pairedFallback.headers['set-cookie'],pairedCookies);
  assert.equal((await invoke(handler,{method:'POST',body:'x'.repeat(65537)})).status,413);
  assert.equal((await invoke(createHandler({config:{}}))).status,503);
  assert.equal((await invoke(createHandler({config:{...config,SST_API_ORIGIN:'http://insecure.example'}}))).status,503);
