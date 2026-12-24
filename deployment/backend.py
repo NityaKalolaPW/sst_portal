@@ -70,7 +70,11 @@ class Api:
                     return finish(401,{'error':'Sign-in expired. Please try again.'})
                 identity=self.google_login.identity(payload.get('credential'))
                 session=self.store.google_login(google_binding,identity)
-                headers.append(('Set-Cookie','__Host-sst_google=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'))
+                # The login challenge is one-time and its database row has just
+                # been consumed. Let this short-lived browser cookie expire
+                # naturally so the proxy only has to forward the session cookie.
+                # Some serverless fetch runtimes combine multiple Set-Cookie
+                # headers, which can make browsers reject the session cookie.
                 headers.append(('Set-Cookie',f'__Host-sst_session={session}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200'))
                 return finish(200,{'user':self.store.user(session)})
             if path=='/api/session' and method=='GET':

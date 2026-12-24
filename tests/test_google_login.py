@@ -144,7 +144,7 @@ class GoogleTransportTests(unittest.TestCase):
         status, headers, result = self.request('/api/auth/google', {'credential': 'synthetic-credential-token', 'role': 'admin'}, cookie)
         self.assertEqual(status, 200)
         self.assertEqual(result['user']['role'], 'agent')
-        self.assertEqual(len([value for key, value in headers if key == 'Set-Cookie']), 2)
+        self.assertEqual(len([value for key, value in headers if key == 'Set-Cookie']), 1)
         session = next(value.split(';')[0] for key, value in headers if key == 'Set-Cookie' and value.startswith('__Host-sst_session='))
         self.assertEqual(self.request('/api/directory', cookie=session)[0], 200)
         self.assertEqual(self.request('/api/auth/google', {'credential': 'synthetic-credential-token'}, cookie)[0], 401)
