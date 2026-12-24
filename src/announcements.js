@@ -61,7 +61,14 @@ async function prepareGoogleSignIn() {
         try {
           const result = await api('/api/auth/google', {credential: response.credential});
           if (version !== signInGeneration) return;
-          setUser(result.user);
+          // Do not switch the UI based only on the JSON body. Confirm that
+          // the browser accepted the HttpOnly cookie and the API can read it.
+          const confirmed = await api('/api/session');
+          if (version !== signInGeneration) return;
+          if (!confirmed.user || confirmed.user.id !== result.user?.id) {
+            throw new Error('Google sign-in completed, but the workspace session was not saved. Please retry; if this repeats, the Render API deployment needs attention.');
+          }
+          setUser(confirmed.user);
           status.textContent = '';
           await refresh();
         } catch (error) {
