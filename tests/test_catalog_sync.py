@@ -1,0 +1,89 @@
+import copy
+from datetime import datetime, timezone, timedelta
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from src.catalog_sync import load_snapshot, check_baseline, payload_hash, validate_connection_target
+from src import public_catalog
+
+
+class CatalogSyncTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name)
+        self.now = datetime.now(timezone.utc)
+        self.bid = 'a' * 24
+        self.data = {
+            'discovery.json': {'categories': {'b'*24: ['/synthetic/batches']}, 'errors': [], 'sitemapErrors': [], 'unvisitedListingPaths': []},
+            'collection-audit.json': {'errors': [], 'conflicts': []},
+            'groups.json': {'b'*24: {'expected': 1, 'limit': 6, 'pages': {'1': {'rows': 1, 'validIds': 1, 'ids': [self.bid]}}}},
+            'listing-batches.json': {self.bid: {'batch': {'_id': self.bid, 'name': 'Synthetic batch', 'status': 'Active', 'organizationId': '5eb393ee95fab7468a79d189'},
+                'observedAt': self.now.isoformat(), 'sourceUrl': 'https://api.penpencil.co/gcms-svc/public/batch/list', 'groups': ['b'*24]}}
+        }
+
+    def load(self):
+        for name, value in self.data.items():
+            (self.path/name).write_text(json.dumps(value), encoding='utf-8')
+        return load_snapshot(self.path, now=self.now, minimum_groups=1)
+
+    def test_valid_snapshot_preserves_source_and_unknowns(self):
+        batches, summary = self.load()
+        self.assertEqual(summary['activeBatches'], 1)
+        self.assertIsNone(batches[self.bid]['fee']['total'])
+        self.assertEqual(batches[self.bid]['status'], 'Active')
+
+    def test_incomplete_pages_or_duplicate_pages_rejected(self):
+        group = self.data['groups.json']['b'*24]
+        group['expected'] = 7
+        with self.assertRaises(ValueError): self.load()
+        group.update(expected=2, pages={'1': {'rows': 2, 'validIds': 2, 'ids': [self.bid, self.bid]}})
+        with self.assertRaises(ValueError): self.load()
+
+    def test_source_failure_and_identity_conflict_rejected(self):
+        for key in ('errors', 'conflicts'):
+            self.data['collection-audit.json'][key] = [{}]
+            with self.assertRaises(ValueError): self.load()
+            self.data['collection-audit.json'][key] = []
+        self.data['discovery.json']['errors'] = [{'item': 'https://www.pw.live/new/batches', 'error': 'HTTPError', 'status': 503}]
+        with self.assertRaises(ValueError): self.load()
+
+    def test_stale_wrong_org_and_empty_catalog_rejected(self):
+        record = self.data['listing-batches.json'][self.bid]
+        record['observedAt'] = (self.now-timedelta(days=2)).isoformat()
+        with self.assertRaises(ValueError): self.load()
+        record['observedAt'] = self.now.isoformat()
+        record['batch']['organizationId'] = 'other'
+        with self.assertRaises(ValueError): self.load()
+        record['batch'].update(organizationId='5eb393ee95fab7468a79d189', status='Inactive')
+        with self.assertRaises(ValueError): self.load()
+
+    def test_baseline_blocks_mass_coverage_drop(self):
+        before = {'activeBatches': 100, 'groups': 20, 'categoryQueries': 30}
+        check_baseline(before, None)
+        for key in before:
+            after = dict(before);after[key] = 1
+            with self.assertRaises(ValueError): check_baseline(after, before)
+
+    def test_content_hash_ignores_observation_time_but_detects_price(self):
+        a = {'name': 'Synthetic', 'fee': {'total': '100.25'}, 'sourceObservedAt': 'a', 'sourceUrl': 'a'}
+        b = copy.deepcopy(a);b.update(sourceObservedAt='b', sourceUrl='b')
+        self.assertEqual(payload_hash(a), payload_hash(b))
+        b['fee']['total'] = '101.25'
+        self.assertNotEqual(payload_hash(a), payload_hash(b))
+
+    def test_rejects_admin_or_unrelated_connection_before_connecting(self):
+        for user,host in [('postgres','db.hrzdnklcqcbygsvugowk.supabase.co'),('sst_connect_runtime','unrelated.invalid'),('sst_connect_runtime.otherproject','aws-0.example.pooler.supabase.com')]:
+            with self.assertRaises(ValueError): validate_connection_target(user,host)
+        validate_connection_target('sst_connect_runtime.hrzdnklcqcbygsvugowk','aws-0.example.pooler.supabase.com')
+
+    def test_private_and_external_urls_are_rejected(self):
+        for url in ('https://example.com/x', 'https://www.pw.live/study/batches/private', 'http://www.pw.live/neet/batches'):
+            with self.assertRaises(ValueError): public_catalog.safe_url(url)
+
+
+if __name__ == '__main__':
+    unittest.main()

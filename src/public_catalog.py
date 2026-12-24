@@ -1,0 +1,411 @@
+"""Read-only public PW catalog collection, resumable through a local HTTP cache."""
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from decimal import Decimal
+from hashlib import sha256
+from html import unescape, escape
+import csv
+import json
+from math import ceil
+from pathlib import Path
+import re
+import sys
+import threading
+import time
+from urllib.parse import urlsplit, urljoin, urlencode
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.error import HTTPError
+from urllib.robotparser import RobotFileParser
+import xml.etree.ElementTree as ET
+
+REPO=Path(__file__).resolve().parents[1]
+ROOT=REPO/'local'/'catalog-sync'
+from src.batch_crawler import flight_nodes, objects, plain, amount
+
+OUT=ROOT/'full-export'
+CACHE=OUT/'cache'
+AGENT='SSTConnectCatalog/1.0'
+ORG='5eb393ee95fab7468a79d189'
+API='https://api.penpencil.co'
+SITE='https://www.pw.live'
+lock=threading.Lock()
+next_request=0.0
+stats=Counter()
+errors=[]
+
+
+def write(name,value):
+    (OUT/name).write_text(json.dumps(value,ensure_ascii=False,indent=2,default=str),encoding='utf-8')
+
+
+def read(name,default):
+    path=OUT/name
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else default
+
+
+def safe_url(url):
+    p=urlsplit(url)
+    if p.scheme!='https' or p.username or p.password or p.port not in (None,443):
+        raise ValueError('Unexpected URL protocol/credentials')
+    if p.hostname=='www.pw.live':
+        if not (p.path=='/robots.txt' or p.path=='/sitemap.xml' or p.path.startswith('/sitemaps/pwlive/')
+                or re.fullmatch(r'/[a-z0-9/-]+/batches(?:/[a-z0-9-]+)?/?',p.path)):
+            raise ValueError('Unexpected public website path')
+        if p.query:raise ValueError('Unexpected website query')
+    elif p.hostname=='api.penpencil.co':
+        if not (p.path=='/gcms-svc/public/batch/list' or re.fullmatch(r'/v3/batches/[0-9a-f]{24}/details',p.path)
+                or re.fullmatch(r'/v3/public/batch-service/batch-plans/[0-9a-f]{24}/compare-plans',p.path)):
+            raise ValueError('Unexpected public API path')
+    else:raise ValueError('Unexpected host')
+    if re.match(r'^/(?:study(?:-v2)?|practice(?:-v2)?|question-answer)(?:/|$)',p.path):
+        raise ValueError('Private study area excluded')
+    return url
+
+
+class Redirects(HTTPRedirectHandler):
+    max_redirections=2
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        safe_url(newurl)
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+
+opener=build_opener(Redirects())
+
+
+def get(url):
+    global next_request
+    safe_url(url)
+    key=sha256(url.encode()).hexdigest()
+    body=CACHE/(key+'.bin'); meta=CACHE/(key+'.json')
+    if body.exists() and meta.exists():
+        with lock:stats['cached']+=1
+        return body.read_bytes(),json.loads(meta.read_text())
+    for attempt in range(2):
+        with lock:
+            delay=max(0,next_request-time.monotonic())
+            next_request=max(next_request,time.monotonic())+0.25
+        if delay:time.sleep(delay)
+        headers={'User-Agent':AGENT,'Accept':'application/json,text/html,application/xml,text/plain'}
+        if urlsplit(url).hostname=='api.penpencil.co':headers.update({'client-type':'web','organizationid':ORG})
+        try:
+            with opener.open(Request(url,headers=headers),timeout=30) as response:
+                raw=response.read(16_000_001)
+                if len(raw)>16_000_000:raise ValueError('Response size exceeds bound')
+                observation={'url':url,'finalUrl':response.url,'status':response.status,
+                             'observedAt':datetime.now(timezone.utc).isoformat(),'sha256':sha256(raw).hexdigest(),'bytes':len(raw)}
+            body.write_bytes(raw);meta.write_text(json.dumps(observation),encoding='utf-8')
+            with lock:stats['network']+=1;stats['bytes']+=len(raw)
+            return raw,observation
+        except HTTPError as error:
+            if error.code in (429,502,503,504) and attempt==0:
+                time.sleep(min(30,int(error.headers.get('Retry-After','3')) if error.headers.get('Retry-After','3').isdigit() else 3));continue
+            raise
+        except (TimeoutError,ConnectionError):
+            if attempt==0:time.sleep(2);continue
+            raise
+
+
+def api(url):
+    raw,meta=get(url)
+    data=json.loads(raw,parse_float=Decimal)
+    if data.get('success') is not True:raise ValueError('Public API did not return success')
+    return data.get('data'),meta
+
+
+def normalize_site_url(value):
+    if not isinstance(value,str):return None
+    p=urlsplit(urljoin(SITE,unescape(value)))
+    if p.hostname not in ('www.pw.live','pw.live'):return None
+    path=p.path.rstrip('/')
+    if not re.fullmatch(r'/[a-z0-9/-]+/batches(?:/[a-z0-9-]+)?',path):return None
+    return SITE+path
+
+
+def listing_links(value):
+    result=set()
+    if isinstance(value,str):
+        url=normalize_site_url(value)
+        if url:
+            # A published detail page establishes a public listing-path candidate.
+            result.add(url.split('/batches',1)[0]+'/batches')
+    elif isinstance(value,dict):
+        for v in value.values():result.update(listing_links(v))
+    elif isinstance(value,list):
+        for v in value:result.update(listing_links(v))
+    return result
+
+
+def parallel(items,fn):
+    result=[]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending={pool.submit(fn,item):item for item in items}
+        for future in as_completed(pending):
+            item=pending[future]
+            try:result.append(future.result())
+            except Exception as error:
+                entry={'item':item,'error':type(error).__name__,'status':getattr(error,'code',None)}
+                errors.append(entry)
+    return result
+
+
+def discover(include_sitemaps=True,filename='discovery.json'):
+    raw,_=get(SITE+'/robots.txt')
+    (OUT/'robots.txt').write_bytes(raw)
+    robots=RobotFileParser();robots.parse(raw.decode().splitlines())
+    sitemap_queue={SITE+'/sitemap.xml'} if include_sitemaps else set();seen=set();listing_urls=set();map_failures=[]
+    # Resume discovery independently of download cache, retaining exact source observations.
+    def sitemap(url):
+        if not robots.can_fetch(AGENT,url):raise ValueError('Robots denied sitemap')
+        raw,_=get(url);root=ET.fromstring(raw)
+        return url,[node.text for node in root.iter() if node.tag.endswith('loc') and node.text]
+    while sitemap_queue:
+        layer=sorted(sitemap_queue-seen)
+        if not layer:break
+        if len(seen)+len(layer)>1500:raise ValueError('Unexpected sitemap expansion; inspect before continuing')
+        seen.update(layer);sitemap_queue=set()
+        before=len(errors)
+        for url,locations in parallel(layer,sitemap):
+            for location in locations:
+                p=urlsplit(location)
+                if p.hostname!='www.pw.live':continue
+                if p.path.endswith('.xml'):
+                    if ('/batches/' in p.path or re.fullmatch(r'/sitemaps/pwlive/(?:[^/]+/)?sitemap(?:_\d+)?\.xml',p.path)):
+                        sitemap_queue.add(location)
+                else:listing_urls.update(listing_links(location))
+        map_failures.extend(errors[before:])
+        print(f'DISCOVER sitemaps={len(seen)} listing_paths={len(listing_urls)} pending_maps={len(sitemap_queue)}',flush=True)
+    listing_urls.update(SITE+'/'+category+'/batches' for category in ('neet','iit-jee','school-prep','upsc'))
+    visited=set();categories={};listing_audit=[]
+    def listing(url):
+        if not robots.can_fetch(AGENT,url):return {'url':url,'robotsDenied':True},set()
+        raw,meta=get(url);html=raw.decode('utf-8');links=set();ids=[]
+        for node in flight_nodes(html):
+            links.update(listing_links(node))
+            for obj in objects(node):
+                params=obj.get('batchesParams')
+                if isinstance(params,dict) and re.fullmatch(r'[0-9a-f]{24}',str(params.get('categoryId',''))):
+                    ids.append(params['categoryId'])
+        for match in re.finditer(r'href=["\']([^"\']+)["\']',html):links.update(listing_links(match.group(1)))
+        return {'url':url,'categoryIds':sorted(set(ids)),'observedAt':meta['observedAt']},links
+    for depth in range(5):
+        layer=sorted(listing_urls-visited)
+        if not layer:break
+        if len(visited)+len(layer)>700:raise ValueError('Unexpected listing expansion; inspect before continuing')
+        visited.update(layer)
+        for audit,links in parallel(layer,listing):
+            listing_audit.append(audit);listing_urls.update(links)
+            for cid in audit.get('categoryIds',[]):categories.setdefault(cid,[]).append(audit['url'])
+        print(f'DISCOVER listing_pages={len(visited)} category_ids={len(categories)} new_paths={len(listing_urls-visited)}',flush=True)
+        write(filename,{'categories':categories,'listingPages':listing_audit,'sitemapUrls':sorted(seen),
+              'unvisitedListingPaths':sorted(listing_urls-visited),'errors':errors,'sitemapErrors':map_failures})
+    return categories
+
+
+def list_api(cid,page):
+    return API+'/gcms-svc/public/batch/list?'+urlencode({'categoryId':cid,'page':page})
+
+
+def collect(discovery_name='discovery.json'):
+    discovery=read(discovery_name,{})
+    categories=discovery.get('categories',{})
+    if not categories:raise ValueError('Run discovery first')
+    groups={};batches={};conflicts=[]
+    def ingest(group,meta,source,page):
+        gid=group.get('id') or source
+        pagination=group.get('paginate') or {}
+        info=groups.setdefault(gid,{'id':gid,'name':group.get('displayName') or group.get('name'),
+            'pageSlug':group.get('pageSlug'),'expected':0,'limit':0,'pages':{},'sources':[]})
+        if source not in info['sources']:info['sources'].append(source)
+        info['expected']=max(info['expected'],int(pagination.get('totalCount') or 0))
+        info['limit']=max(info['limit'],int(pagination.get('limit') or 0))
+        rows=group.get('batches') or []
+        ids=[]
+        for item in rows:
+            batch=item.get('batchId')
+            if not isinstance(batch,dict) or not re.fullmatch(r'[0-9a-f]{24}',str(batch.get('_id',''))):continue
+            bid=batch['_id'];ids.append(bid)
+            observation={'batch':batch,'sourceUrl':meta['url'],'observedAt':meta['observedAt'],'groups':[gid]}
+            if bid not in batches:batches[bid]=observation
+            else:
+                previous=batches[bid]
+                if gid not in previous['groups']:previous['groups'].append(gid)
+                for field in ('name','status','slug','organizationId'):
+                    if previous['batch'].get(field)!=batch.get(field):conflicts.append({'batchId':bid,'field':field})
+        info['pages'][str(page)]={'rows':len(rows),'validIds':len(ids),'ids':ids,'observedAt':meta['observedAt']}
+    def fetch_first(cid):
+        data,meta=api(list_api(cid,1));return cid,data,meta
+    for cid,data,meta in parallel(sorted(categories),fetch_first):
+        if not isinstance(data,list):errors.append({'item':cid,'error':'ListingDataNotArray'});continue
+        for group in data:ingest(group,meta,cid,1)
+    tasks=[]
+    for gid,group in groups.items():
+        count,limit=group['expected'],group['limit']
+        if count and not limit:errors.append({'item':gid,'error':'MissingPageLimit'});continue
+        pages=ceil(count/limit) if limit else 1
+        if pages>1000:raise ValueError('Unexpected page count')
+        tasks.extend((gid,page) for page in range(2,pages+1))
+    print(f'CATALOG category_queries={len(categories)} groups={len(groups)} page_tasks={len(tasks)} first_page_batches={len(batches)}',flush=True)
+    def fetch_page(task):
+        gid,page=task;data,meta=api(list_api(gid,page));return gid,page,data,meta
+    completed=0
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending={pool.submit(fetch_page,task):task for task in tasks}
+        for future in as_completed(pending):
+            gid,page=pending[future]
+            try:
+                gid,page,data,meta=future.result()
+                if not isinstance(data,list):raise ValueError('ListingDataNotArray')
+                matched=False
+                for group in data:
+                    if group.get('id',gid)==gid:ingest(group,meta,gid,page);matched=True
+                if not matched:errors.append({'item':[gid,page],'error':'ExpectedGroupAbsent'})
+            except Exception as error:errors.append({'item':[gid,page],'error':type(error).__name__,'status':getattr(error,'code',None)})
+            completed+=1
+            if completed%50==0 or completed==len(tasks):
+                print(f'CATALOG pages={completed}/{len(tasks)} unique_batches={len(batches)} errors={len(errors)}',flush=True)
+    for group in groups.values():
+        expected_pages=ceil(group['expected']/group['limit']) if group['limit'] else 1
+        group['missingPages']=[p for p in range(1,expected_pages+1) if str(p) not in group['pages']]
+        group['rowsObserved']=sum(v['rows'] for v in group['pages'].values())
+        group['uniqueIds']=len({bid for page in group['pages'].values() for bid in page['ids']})
+        group['completeByReportedCount']=not group['missingPages'] and group['rowsObserved']==group['expected']
+    write('listing-batches.json',batches);write('groups.json',groups)
+    write('collection-audit.json',{'errors':errors,'conflicts':conflicts,'groups':len(groups),'batches':len(batches),
+        'statusCounts':dict(Counter(v['batch'].get('status') for v in batches.values())),
+        'completeGroups':sum(g['completeByReportedCount'] for g in groups.values()),'httpStats':stats})
+
+
+def normalized_batch(record):
+    b=record['batch'];fee=b.get('fee') if isinstance(b.get('fee'),dict) else b.get('feeId') if isinstance(b.get('feeId'),dict) else {}
+    fields=['_id','name','batchName','slug','type','status','organizationId','countryGroup','language','class','exam','board',
+       'startDate','endDate','classEndDate','registrationStartDate','registrationEndDate','courseYear','examYear',
+        'createdAt','updatedAt','byName','batchCode','subExam','stateExam','stream','targetSubject','isSelfLearning','isCombo','comboItems','planCount','isTestingBatch','batchCategoryId','batchCategoryIds',
+       'batchPdfUrl','validTill','packValidity','mode','primaryExam','courseType','contentType','isKhazanaEnable','enableMentorship',
+       'isAskSaarthiEnabled','isRecorded','isCrashCourse','isFullYearCourse','isPlanEnabled']
+    out={k:b.get(k) for k in fields}
+    out.update({'description':plain(b.get('description')) if isinstance(b.get('description'),str) else None,
+        'shortDescription':plain(b.get('shortDescription')) if isinstance(b.get('shortDescription'),str) else None,
+        'fee':{k:fee.get(k) for k in ('amount','total','price','discount','currency','tax')},
+        'sourceUrl':record['sourceUrl'],'sourceObservedAt':record['observedAt'],'groups':record['groups'],
+        'subjects':[{'name':s.get('name'),'type':s.get('type')} for s in b.get('subjects',[]) if isinstance(s,dict)],
+        'approvalStatus':'unreviewed_public_snapshot','commercialEffectiveFrom':None})
+    return out
+
+
+def enrich():
+    records=read('listing-batches.json',{})
+    active={bid:r for bid,r in records.items() if r['batch'].get('status')=='Active'}
+    print(f'ENRICH active_batches={len(active)}',flush=True)
+    details={};plans={};audit={}
+    def fetch(bid):
+        outcome={'batchId':bid}
+        for key,path in (('detail','/v3/batches/'+bid+'/details'),('plans','/v3/public/batch-service/batch-plans/'+bid+'/compare-plans')):
+            try:
+                data,meta=api(API+path);outcome[key]={'data':data,'meta':meta}
+            except Exception as error:outcome[key]={'error':type(error).__name__,'status':getattr(error,'code',None)}
+        return outcome
+    done=0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pending={pool.submit(fetch,bid):bid for bid in active}
+        for future in as_completed(pending):
+            bid=pending[future]
+            try:
+                outcome=future.result();audit[bid]={}
+                d=outcome['detail']
+                if isinstance(d.get('data'),dict) and d['data'].get('_id')==bid:
+                    details[bid]=normalized_batch({'batch':d['data'],'sourceUrl':d['meta']['url'],'observedAt':d['meta']['observedAt'],'groups':active[bid]['groups']})
+                    audit[bid]['detail']='ok'
+                else:
+                    details[bid]=normalized_batch(active[bid]);audit[bid]['detail']=d.get('error','IdentityMismatch');audit[bid]['detailHttpStatus']=d.get('status')
+                p=outcome['plans'];data=p.get('data')
+                if isinstance(data,dict) and isinstance(data.get('plans'),list):
+                    rows=[]
+                    for row in data['plans']:
+                        fields=['_id','batchId','title','status','businessOffering','type','planType','total','price','priceAfterDiscount',
+                            'discount','currency','tax','itemsTotal','marketingCutPrice','duration','durationType','tillDate','createdAt','updatedAt',
+                            'itemsIncluded','offerings','offeringData','tableItems','priceComponents','descriptionPointers','showAddon','showFBT']
+                        projected={key:row.get(key) for key in fields}
+                        projected.update({'sourceUrl':p['meta']['url'],'sourceObservedAt':p['meta']['observedAt']})
+                        rows.append(projected)
+                    plans[bid]={'plans':rows,'comparisonTable':data.get('comparisonTable'),'tableType':data.get('tableType')}
+                    audit[bid]['plans']='ok'
+                else:plans[bid]={'plans':[]};audit[bid]['plans']=p.get('error','UnexpectedPlanShape');audit[bid]['plansHttpStatus']=p.get('status')
+            except Exception as error:
+                details[bid]=normalized_batch(active[bid]);plans[bid]={'plans':[]};audit[bid]={'error':type(error).__name__}
+            done+=1
+            if done%50==0 or done==len(active):
+                write('active-batches.json',details);write('batch-plans.json',plans);write('enrichment-audit.json',audit)
+                print(f'ENRICH completed={done}/{len(active)} plans={sum(len(v["plans"]) for v in plans.values())}',flush=True)
+
+
+def cell(value):
+    if isinstance(value,(list,dict)):value=json.dumps(value,ensure_ascii=False,default=str)
+    if isinstance(value,str) and value.lstrip().startswith(('=','+','-','@')):value="'"+value
+    return value
+
+
+def csv_file(name,rows,fields):
+    with (OUT/name).open('w',encoding='utf-8-sig',newline='') as stream:
+        writer=csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore');writer.writeheader()
+        for row in rows:writer.writerow({k:cell(row.get(k)) for k in fields})
+
+
+def report():
+    batches={bid:normalized_batch(r) for bid,r in read('listing-batches.json',{}).items() if r['batch'].get('status')=='Active'}
+    batches.update(read('active-batches.json',{}))
+    plans=read('batch-plans.json',{});audit=read('enrichment-audit.json',{});groups=read('groups.json',{})
+    active={bid:r for bid,r in batches.items() if r.get('status')=='Active'}
+    batch_rows=[];plan_rows=[];benefits=[]
+    for bid,batch in sorted(active.items(),key=lambda x:(str(x[1].get('name')),x[0])):
+        available=plans.get(bid,{}).get('plans',[])
+        batch_rows.append({**batch,'observedPlanCount':len(available),'detailFetch':audit.get(bid,{}).get('detail'),
+                           'plansFetch':audit.get(bid,{}).get('plans')})
+        for plan in available:
+            plan_rows.append({**plan,'batchId':bid,'batchName':batch.get('name')})
+            for label,included in (plan.get('tableItems') or {}).items() if isinstance(plan.get('tableItems'),dict) else []:
+                benefits.append({'batchId':bid,'batchName':batch.get('name'),'planId':plan.get('_id'),'planTitle':plan.get('title'),
+                                 'benefit':label,'included':included,'sourceObservedAt':plan.get('sourceObservedAt')})
+    batch_fields=['_id','name','batchName','slug','status','type','organizationId','countryGroup','language','class','exam','board',
+        'startDate','endDate','classEndDate','registrationStartDate','registrationEndDate','courseYear','examYear','mode',
+        'isTestingBatch','isCombo','comboItems','fee','planCount','observedPlanCount','description','shortDescription','groups',
+        'sourceUrl','sourceObservedAt','detailFetch','plansFetch','approvalStatus']
+    csv_file('active-batches.csv',batch_rows,batch_fields)
+    csv_file('active-batch-plans.csv',plan_rows,['batchId','batchName','_id','title','status','businessOffering','type','total','price',
+        'priceAfterDiscount','discount','currency','tax','itemsTotal','marketingCutPrice','duration','durationType','tillDate','itemsIncluded',
+        'offerings','sourceUrl','sourceObservedAt'])
+    csv_file('plan-benefits.csv',benefits,['batchId','batchName','planId','planTitle','benefit','included','sourceObservedAt'])
+    csv_file('category-coverage.csv',list(groups.values()),['id','name','pageSlug','expected','rowsObserved','uniqueIds','limit','missingPages','completeByReportedCount'])
+    discover=read('discovery.json',{});collection=read('collection-audit.json',{})
+    summary={'scope':'PW public website catalog reachable through published sitemaps/navigation and frontend-declared public APIs',
+        'allDatabaseBatchesGuaranteed':False,'activeDefinition':'explicit status == Active; no inferred date/eligibility rule',
+        'activeBatches':len(active),'plans':len(plan_rows),'benefitRows':len(benefits),
+        'testingBatchesFlagged':sum(r.get('isTestingBatch') is True for r in active.values()),
+        'listingPages':len(discover.get('listingPages',[])),'categoryQueries':len(discover.get('categories',{})),
+        'groups':len(groups),'groupsCompleteByReportedCount':sum(g['completeByReportedCount'] for g in groups.values()),
+        'discoveryErrors':len(discover.get('errors',[])),'collectionErrors':len(collection.get('errors',[])),
+        'detailBatchesFetched':sum(a.get('detail')=='ok' for a in audit.values()),'planBatchesFetched':sum(a.get('plans')=='ok' for a in audit.values()),
+        'detailBatchesNotFetched':sum(bid not in audit for bid in active),'planBatchesNotFetched':sum(bid not in audit for bid in active),
+        'detailFailures':sum(a.get('detail')!='ok' for a in audit.values()),'planFailures':sum(a.get('plans')!='ok' for a in audit.values()),
+        'scopeLimitations':['Public catalog is not an inventory of private/unpublished/other-host PW batches.',
+            'A current observed snapshot is not historical purchased eligibility.'],
+        'sourceObservationStart':min((r['sourceObservedAt'] for r in active.values()),default=None),
+        'sourceObservationEnd':max((r['sourceObservedAt'] for r in active.values()),default=None)}
+    write('summary.json',summary)
+    categories=defaultdict(set)
+    for bid,batch in active.items():
+        for gid in batch.get('groups',[]):
+            category=str(groups.get(gid,{}).get('pageSlug') or '').strip('/').split('/')[0] or 'unknown'
+            categories[category].add(bid)
+    write('category-counts.json',{key:len(ids) for key,ids in sorted(categories.items())})
+    (OUT/'README.md').write_text('# PW public active-batch export\n\n'+json.dumps(summary,indent=2)+'\n\nFiles: active-batches.csv, active-batch-plans.csv, plan-benefits.csv, category-coverage.csv. Detailed JSON and immutable response cache retained locally. No login tokens, no cookies, no paid Apify run, no production import.\n',encoding='utf-8')
+    print(json.dumps(summary),flush=True)
+
+
+
+def configure(output):
+    """Each run must use its own cache; never reuse yesterday's HTTP observations."""
+    global OUT, CACHE, next_request
+    OUT=Path(output).resolve();CACHE=OUT/'cache'
+    CACHE.mkdir(parents=True,exist_ok=True)
+    stats.clear();errors.clear();next_request=0.0

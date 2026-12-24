@@ -1,0 +1,136 @@
+"""Validation and atomic SST-only persistence for the public batch inventory."""
+from datetime import datetime, timezone, timedelta
+from hashlib import sha256
+from pathlib import Path
+import json
+import re
+
+PROJECT = 'hrzdnklcqcbygsvugowk'
+# Published obsolete paths/redirects observed during the reviewed pilot.
+KNOWN_GAPS = {
+    ('https://www.pw.live/law/law/batches', 'HTTPError', 404),
+    ('https://www.pw.live/nursing/nursing/batches', 'HTTPError', 404),
+    ('https://www.pw.live/meded/batches', 'HTTPError', 404),
+    ('https://www.pw.live/school-prep/class-11/batches', 'ValueError', None),
+    ('https://www.pw.live/school-prep/class-12/batches', 'ValueError', None),
+}
+
+
+def load_snapshot(folder, now=None, minimum_groups=10):
+    from src.public_catalog import normalized_batch
+    folder = Path(folder)
+    read = lambda name: json.loads((folder / name).read_text(encoding='utf-8'))
+    discovery, audit = read('discovery.json'), read('collection-audit.json')
+    groups, records = read('groups.json'), read('listing-batches.json')
+    now = now or datetime.now(timezone.utc)
+    if not discovery.get('categories') or discovery.get('unvisitedListingPaths') or discovery.get('sitemapErrors'):
+        raise ValueError('Discovery is incomplete')
+    if any((e.get('item'), e.get('error'), e.get('status')) not in KNOWN_GAPS for e in discovery.get('errors', [])):
+        raise ValueError('Unexpected source discovery failure; review before publishing')
+    if audit.get('errors') or audit.get('conflicts') or len(groups) < minimum_groups:
+        raise ValueError('Collection has errors, conflicts, or insufficient coverage')
+    observed = set()
+    for group in groups.values():
+        pages = group['pages']
+        limit, expected = group['limit'], group['expected']
+        count = max(1, (expected + limit - 1) // limit) if limit else 1
+        if expected and not limit:
+            raise ValueError('Missing pagination limit')
+        if set(pages) != {str(p) for p in range(1, count + 1)}:
+            raise ValueError('Missing pagination page')
+        ids = [bid for page in pages.values() for bid in page['ids']]
+        if any(page['rows'] != page['validIds'] or page['validIds'] != len(page['ids']) for page in pages.values()):
+            raise ValueError('Invalid batch rows')
+        if len(ids) != expected or len(set(ids)) != expected:
+            raise ValueError('Source count mismatch or repeated page')
+        observed.update(ids)
+    if observed != set(records) or not records:
+        raise ValueError('Batch identity coverage mismatch')
+    active = {}
+    for bid, record in records.items():
+        batch = record['batch']
+        stamp = datetime.fromisoformat(record['observedAt'].replace('Z', '+00:00'))
+        if not re.fullmatch(r'[0-9a-f]{24}', bid) or batch.get('_id') != bid or not batch.get('name'):
+            raise ValueError('Invalid batch identity')
+        if stamp.tzinfo is None or not timedelta(minutes=-5) <= now - stamp <= timedelta(hours=24):
+            raise ValueError('Snapshot is stale or has invalid observation times')
+        if batch.get('organizationId') != '5eb393ee95fab7468a79d189':
+            raise ValueError('Unexpected source organization')
+        if batch.get('status') == 'Active':
+            active[bid] = normalized_batch(record)
+    if not active:
+        raise ValueError('No active batches; refusing empty publication')
+    return active, {'activeBatches': len(active), 'groups': len(groups),
+                    'categoryQueries': len(discovery['categories']),
+                    'discoveryWarnings': discovery.get('errors', []),
+                    'scope': 'reachable public catalog; exact source status Active'}
+
+
+def check_baseline(summary, previous):
+    if previous and any(summary[key] < previous[key] * .8 for key in ('activeBatches', 'groups', 'categoryQueries')):
+        raise ValueError('Coverage dropped over 20%; existing inventory preserved for review')
+
+
+def payload_hash(payload):
+    content = {k: v for k, v in payload.items() if k not in ('sourceObservedAt', 'sourceUrl')}
+    return sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def validate_connection_target(user, host):
+    direct = host == 'db.' + PROJECT + '.supabase.co' and user == 'sst_connect_runtime'
+    pooled = host.endswith('.pooler.supabase.com') and user == 'sst_connect_runtime.' + PROJECT
+    if not (direct or pooled):
+        raise ValueError('Use the dedicated SST runtime connection for the confirmed project')
+
+
+def connect(dsn):
+    import psycopg
+    from psycopg.conninfo import conninfo_to_dict
+    from deployment.postgres_store import postgres_tls_options
+    config = conninfo_to_dict(dsn)
+    validate_connection_target(config.get('user', ''), config.get('host', ''))
+    db = psycopg.connect(dsn, autocommit=True, connect_timeout=15, prepare_threshold=None, **postgres_tls_options())
+    return db
+
+
+class CatalogStore:
+    def __init__(self, db):
+        self.db = db
+
+    def start(self, run_id):
+        with self.db.transaction():
+            self.db.execute('SET LOCAL ROLE sst_connect_backend')
+            self.db.execute("INSERT INTO sst_connect.catalog_sync_runs(id,status) VALUES(%s,'running')", (run_id,))
+
+    def fail(self, run_id, error_code):
+        with self.db.transaction():
+            self.db.execute('SET LOCAL ROLE sst_connect_backend')
+            self.db.execute("UPDATE sst_connect.catalog_sync_runs SET status='failed',finished_at=now(),error_code=%s WHERE id=%s AND status='running'", (error_code, run_id))
+
+    def publish(self, run_id, batches, summary):
+        from psycopg.types.json import Jsonb
+        with self.db.transaction():
+            self.db.execute('SET LOCAL ROLE sst_connect_backend')
+            self.db.execute("SET LOCAL statement_timeout='30s'")
+            self.db.execute("SET LOCAL lock_timeout='5s'")
+            self.db.execute('SELECT pg_advisory_xact_lock(746383430)')
+            previous = self.db.execute("SELECT summary FROM sst_connect.catalog_sync_runs WHERE status='success' ORDER BY finished_at DESC LIMIT 1").fetchone()
+            check_baseline(summary, previous[0] if previous else None)
+            changes = {'added': 0, 'changed': 0, 'unchanged': 0}
+            old = dict(self.db.execute('SELECT batch_id,content_hash FROM sst_connect.catalog_batches').fetchall())
+            rows = []
+            for bid, payload in batches.items():
+                digest = payload_hash(payload)
+                changes['added' if bid not in old else 'unchanged' if old[bid] == digest else 'changed'] += 1
+                rows.append((bid, payload['name'], Jsonb(payload), digest, payload['sourceObservedAt'], run_id))
+            with self.db.cursor() as cursor:
+                cursor.executemany('''INSERT INTO sst_connect.catalog_batches
+                    (batch_id,name,payload,content_hash,source_observed_at,last_seen_run)
+                    VALUES(%s,%s,%s,%s,%s,%s)
+                    ON CONFLICT(batch_id) DO UPDATE SET name=excluded.name,payload=excluded.payload,
+                    content_hash=excluded.content_hash,source_observed_at=excluded.source_observed_at,
+                    last_seen_run=excluded.last_seen_run,last_seen_at=now(),
+                    changed_at=CASE WHEN catalog_batches.content_hash<>excluded.content_hash THEN now() ELSE catalog_batches.changed_at END''', rows)
+            summary = {**summary, **changes, 'notSeenThisRunPreserved': len(set(old) - set(batches))}
+            self.db.execute("UPDATE sst_connect.catalog_sync_runs SET status='success',finished_at=now(),summary=%s WHERE id=%s AND status='running'", (Jsonb(summary), run_id))
+        return summary

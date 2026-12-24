@@ -1,0 +1,46 @@
+# Daily public catalog sync
+
+The job reuses the reviewed public crawler. It discovers the public PW sitemap/navigation catalog afresh, fetches every reported listing page, validates IDs/counts/freshness and upserts selected public batch fields into the isolated `sst_connect` schema. No Apify or AI API is used. It does not crawl private/app-only batches or fetch full per-plan benefits.
+
+## Run locally
+
+Install the existing pinned `deployment/requirements.txt`. From the repository root:
+
+```powershell
+# No database writes; fresh network snapshot under ignored local/catalog-sync/.
+python scripts/sync_catalog.py
+
+# Validate an already collected snapshot without network/database writes.
+python scripts/sync_catalog.py --validate-only local/crawler-catalog/full-export
+
+# Explicit publish, after setting SST_CATALOG_DATABASE_URL in the process environment.
+python scripts/sync_catalog.py --write-db
+```
+
+Database secret: use the dedicated `sst_connect_runtime` connection for project `hrzdnklcqcbygsvugowk`; never the DRIP application login or a postgres/admin DSN. TLS uses the bundled Supabase CA and verify-full. The initial migration is separate from job startup: `deployment/supabase/catalog_sync.sql`. Do not rerun an applied migration.
+
+Migration `sst_connect_public_catalog_sync` was applied on 24 December 2026. The two new tables have RLS; browser roles have no access and the SST backend role has no DRIP table grants. An insert/upsert probe under the SST role succeeded and was rolled back; both new tables remained empty. The existing 3,127-batch snapshot passed the new validator. This does not establish a completed scheduled production crawl or a runtime-credential connection test.
+
+## Enable the repository scheduler
+
+The `.github/workflows/catalog-sync.yml` workflow runs at 00:30 UTC (06:00 IST), subject to GitHub scheduling delays. It also supports manual **Run workflow**. It is disabled unless repository Actions variable `SST_CATALOG_SYNC_ENABLED` is exactly `true`.
+
+1. Add Actions secret `SST_CATALOG_DATABASE_URL` using the existing dedicated SST runtime DSN.
+2. Check the repository/account Actions allowance and spending limit; this implementation does not guarantee free hosting or runner usage. Keep paid spending disabled if a zero-cost limit is required.
+3. Set Actions variable `SST_CATALOG_SYNC_ENABLED=true`, then run the workflow once manually and inspect the result.
+
+The scheduler uses the existing GitHub repository; the frontend/backend remain on Vercel/Render. No paid Render cron service is provisioned. No raw snapshots are uploaded as CI artifacts or committed. The workflow has read-only repository permissions and a 45-minute timeout; it serializes runs. An interrupted job can leave a `running` database log; its `started_at` indicates staleness. Jobs preserve existing records on validation failure, rollback, timeout or missing source batches. Files on ephemeral CI runners are not durable exports.
+
+## Data and operational status
+
+- `sst_connect.catalog_batches`: batch ID, source metadata, content hash, first/last seen, last changed, last successful observation's run ID.
+- `sst_connect.catalog_sync_runs`: start/finish, running/success/failed, sanitized error class, counts and change summary.
+- Complete pagination, fresh observations and exact source IDs are required. Unexpected discovery errors fail publication. Five known obsolete/redirect paths are reported as warnings; the source inventory remains public-scope only.
+- A drop exceeding 20% in batch/group/category counts from the last successful run blocks publication for manual review.
+- Missing batches remain stored with their previous `last_seen_run`; absence does not imply inactive. Compare against the latest successful run when identifying currently observed records.
+- Updates and the success marker share one database transaction/advisory lock. A rerun cannot duplicate batch IDs. A new observation refreshes last-seen even when business fields are unchanged.
+- This version provides job/DB logs, not a frontend sync-status screen or complete per-change price history. Supabase RLS restricts these new tables to the existing SST backend role; browser roles get no access.
+
+Advisors reported informational unused-index notices for the new indexes (expected before the first real run); retain the foreign-key/status lookup indexes. Other findings refer to existing objects and are outside this change. [Unused-index advisor reference](https://supabase.com/docs/guides/database/database-linter?lint=0005_unused_index).
+
+References: [GitHub scheduled workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule), [Supabase RLS](https://supabase.com/docs/guides/database/postgres/row-level-security).
