@@ -5,6 +5,7 @@ import secrets
 import tempfile
 import time
 import unittest
+from urllib.parse import urlencode
 from unittest.mock import patch
 
 from deployment.backend import Api
@@ -121,6 +122,9 @@ class SyntheticGoogleStore(AnnouncementStore):
             return session
         return self.redeem(self.invite(user_id=user_id))
 
+    def discard_google_login(self, binding):
+        self.flows.pop(digest(binding), None)
+
     def directory(self):
         return {'forms': [], 'escalations': []}
 
@@ -158,6 +162,11 @@ class GoogleTransportTests(unittest.TestCase):
         self.assertEqual(body['nonce'], NONCE)
         return cookie.split(';')[0]
 
+    def form_request(self, path, fields, cookie=''):
+        body=urlencode(fields).encode()
+        return self.request(path, fields, cookie, CONTENT_TYPE='application/x-www-form-urlencoded',
+                            CONTENT_LENGTH=str(len(body)), **{'wsgi.input': BytesIO(body)})
+
     def test_success_sets_session_and_one_time_browser_challenge(self):
         cookie = self.begin()
         status, headers, result = self.request('/api/auth/google', {'credential': 'synthetic-credential-token', 'role': 'admin'}, cookie)
@@ -168,6 +177,26 @@ class GoogleTransportTests(unittest.TestCase):
         session = next(value.split(';')[0] for key, value in headers if key == 'Set-Cookie' and value.startswith('__Host-sst_session='))
         self.assertEqual(self.request('/api/directory', cookie=session)[0], 200)
         self.assertEqual(self.request('/api/auth/google', {'credential': 'synthetic-credential-token'}, cookie)[0], 401)
+
+    def test_top_level_completion_sets_cookie_and_redirects_same_origin(self):
+        status, headers, result = self.form_request('/api/auth/google/complete',
+            {'credential':'synthetic-credential-token'}, self.begin())
+        self.assertEqual(status, 303)
+        self.assertEqual(result, {'ok':True})
+        self.assertIn(('Location','/#updates'), headers)
+        self.assertTrue(any(name=='Set-Cookie' and value.startswith('__Host-sst_session=') for name,value in headers))
+
+    def test_top_level_denial_clears_challenge_without_creating_session(self):
+        self.verified=claims(email='outsider@gmail.com',hd=None)
+        status, headers, result = self.form_request('/api/auth/google/complete',
+            {'credential':'synthetic-credential-token'}, self.begin())
+        self.assertEqual(status, 303)
+        self.assertEqual(result, {'ok':False})
+        self.assertIn(('Location','/?error=DomainNotAllowed'), headers)
+        self.assertFalse(any(name=='Set-Cookie' and value.startswith('__Host-sst_session=') for name,value in headers))
+        self.assertEqual(self.store.users(), [])
+        self.assertEqual(self.store.identities, {})
+        self.assertEqual(self.store.flows, {})
 
     def test_nonce_expiry_wrong_browser_and_domain_fail_closed(self):
         cookie = self.begin()

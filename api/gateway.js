@@ -38,7 +38,13 @@ function createHandler({config = process.env, fetcher = fetch} = {}) {
     let body;
     if (req.method === 'POST') {
       if (req.body !== undefined) {
-        body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
+        if (Buffer.isBuffer(req.body)) body = req.body;
+        else if (typeof req.body === 'string') body = Buffer.from(req.body);
+        else if (typeof req.headers['content-type'] === 'string' && req.headers['content-type'].startsWith('application/x-www-form-urlencoded') && req.body && typeof req.body === 'object') {
+          const form = new URLSearchParams();
+          for (const [key, value] of Object.entries(req.body)) if (typeof value === 'string') form.set(key, value);
+          body = Buffer.from(form.toString());
+        } else body = Buffer.from(JSON.stringify(req.body));
       } else {
         const chunks = []; let length = 0;
         for await (const chunk of req) {
@@ -52,11 +58,17 @@ function createHandler({config = process.env, fetcher = fetch} = {}) {
     }
     try {
       const upstream = await fetcher(target, {method: req.method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(25000)});
-      if (upstream.status >= 300 && upstream.status < 400) return reply(502, 'Unexpected API redirect');
+      if (upstream.status >= 300 && upstream.status < 400) {
+        const location = upstream.headers.get('location');
+        const allowedAuthReturn = upstream.status === 303 && req.method === 'POST' && target.pathname === '/api/auth/google/complete'
+          && (location === '/#updates' || location === '/?error=DomainNotAllowed' || location === '/?error=SignInFailed');
+        if (!allowedAuthReturn) return reply(502, 'Unexpected API redirect');
+      }
       res.statusCode = upstream.status;
       res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (upstream.status === 303) res.setHeader('Location', upstream.headers.get('location'));
       let cookies = typeof upstream.headers.getSetCookie === 'function' ? upstream.headers.getSetCookie() : [];
       // Some fetch implementations expose getSetCookie() but return an empty
       // list for upstream responses. The fallback below preserves both SST

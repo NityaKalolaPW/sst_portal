@@ -18,6 +18,12 @@ async function main(){
  assert.equal(sent.options.headers['x-sst-request'],'1');
  assert.equal(sent.options.headers.authorization,undefined);assert.equal(sent.options.headers['x-sst-proxy-secret'],undefined);
  assert.equal(result.headers['cache-control'],'no-store');assert(result.headers['set-cookie']);
+ result=await invoke(handler,{method:'POST',url:'/api/auth/google/complete',headers:{origin:config.SST_PUBLIC_APP_ORIGIN,'content-type':'application/x-www-form-urlencoded'},body:{credential:'synthetic credential'}});
+ assert.equal(sent.options.headers['content-type'],'application/x-www-form-urlencoded');
+ assert.equal(sent.options.body.toString(),'credential=synthetic+credential');
+ result=await invoke(createHandler({config,fetcher:async()=>new Response(JSON.stringify({ok:true}),{status:303,headers:{location:'/#updates','set-cookie':'__Host-sst_session=synthetic; Secure; HttpOnly; Path=/'}})}),
+   {method:'POST',url:'/api/auth/google/complete',headers:{origin:config.SST_PUBLIC_APP_ORIGIN,'content-type':'application/x-www-form-urlencoded'},body:{credential:'synthetic'}});
+ assert.equal(result.status,303);assert.equal(result.headers.location,'/#updates');assert(result.headers['set-cookie']);
  for(const [method,url] of [['GET','/api/auth/config'],['POST','/api/auth/google/start'],['POST','/api/auth/google'],['POST','/api/issues/read'],['POST','/api/users/access']]){
    const nested=await invoke(handler,{method,url,body:method==='POST'?{synthetic:true}:undefined});
    assert.equal(nested.status,200);assert.equal(sent.url,config.SST_API_ORIGIN+url);
@@ -35,6 +41,8 @@ async function main(){
  assert.equal((await invoke(createHandler({config:{}}))).status,503);
  assert.equal((await invoke(createHandler({config:{...config,SST_API_ORIGIN:'http://insecure.example'}}))).status,503);
  assert.equal((await invoke(createHandler({config,fetcher:async()=>new Response(null,{status:302,headers:{location:'https://untrusted.example'}})}))).status,502);
+ assert.equal((await invoke(createHandler({config,fetcher:async()=>new Response(null,{status:303,headers:{location:'https://untrusted.example'}})}),
+   {method:'POST',url:'/api/auth/google/complete',headers:{origin:config.SST_PUBLIC_APP_ORIGIN,'content-type':'application/x-www-form-urlencoded'},body:{credential:'synthetic'}})).status,502);
  result=await invoke(createHandler({config,fetcher:async()=>{throw new Error('private-secret-must-not-leak');}}));
  assert.equal(result.status,502);assert(!result.body.includes('private-secret'));
  console.log('Vercel gateway security/routing/cookie assertions passed.');

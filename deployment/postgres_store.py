@@ -100,6 +100,12 @@ class PostgresStore:
             db.execute("INSERT INTO sst_connect.sessions VALUES(%s,%s,now()+interval '12 hours')", (digest(session), user_id))
         return session
 
+    def discard_google_login(self, binding):
+        if not isinstance(binding, str) or not 20 <= len(binding) <= 200:
+            return
+        with self.connection() as db:
+            db.execute('DELETE FROM sst_connect.google_login_flows WHERE binding_hash=%s', (digest(binding),))
+
     def bootstrap(self, token, expected, name):
         if not expected or not isinstance(token, str) or not secrets.compare_digest(token, expected):
             return None

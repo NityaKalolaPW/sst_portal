@@ -5,16 +5,16 @@ const vm = require('node:vm');
 
 (async () => {
   const elements = new Map(), timers = new Map(), requests = [];
-  let configuration, button, timerId = 0, authenticated = false;
-  const element = () => ({hidden:false, textContent:'', value:'', checked:false,
-    classList:{add(){},remove(){}}, append(){}, replaceChildren(){},
+  let configuration, button, submittedForm, timerId = 0;
+  const element = tag => ({tag,hidden:false, textContent:'', value:'', checked:false, children:[],
+    classList:{add(){},remove(){}}, append(child){this.children.push(child);}, replaceChildren(){this.children=[];}, submit(){submittedForm=this;},
     addEventListener(){}, setAttribute(){}, getBoundingClientRect(){return {width:300};}});
   const document = {hidden:false, querySelector(selector) {
     if (!elements.has(selector)) elements.set(selector,element());
     return elements.get(selector);
   }, createElement:element, addEventListener(){}, body:element()};
   const context = {document, console, URLSearchParams, URL,
-    CustomEvent:class {}, location:{hash:''}, history:{replaceState(){}},
+    CustomEvent:class {}, location:{hash:'',search:''}, history:{replaceState(){}},
     window:{dispatchEvent(){},addEventListener(){},google:{accounts:{id:{
       initialize(value){configuration=value;},renderButton(target,value){button=value;}
     }}}},
@@ -22,10 +22,9 @@ const vm = require('node:vm');
     clearTimeout(id){timers.delete(id);},setInterval(){},
     fetch:async(path,options)=>{
       requests.push({path,options});
-      if (path==='/api/auth/google') authenticated = true;
-      const data = path==='/api/session' ? {user:authenticated ? {id:1,name:'Synthetic Agent',role:'agent'} : null} : path==='/api/auth/config' ? {googleEnabled:true,googleClientId:'synthetic.apps.googleusercontent.com'} :
+      const data = path==='/api/auth/config' ? {googleEnabled:true,googleClientId:'synthetic.apps.googleusercontent.com'} :
         path==='/api/auth/google/start' ? {nonce:'synthetic-browser-nonce-1234567890'} :
-        path==='/api/auth/google' ? {user:{id:1,name:'Synthetic Agent',role:'agent'}} : {items:[],unreadCount:0,nextBefore:null};
+        {items:[],unreadCount:0,nextBefore:null};
       return {ok:true,json:async()=>data};
     }};
   const source=fs.readFileSync('src/announcements.js','utf8').replace('export {user as sessionUser};','');
@@ -39,12 +38,15 @@ const vm = require('node:vm');
   const watchdog=[...timers.values()].find(t=>t.delay===20000);
   assert.ok(watchdog);watchdog.callback();
   assert.equal(document.querySelector('#retry-signin').hidden,false);
-  await configuration.callback({credential:'synthetic-id-token'});
-  const login=requests.find(r=>r.path==='/api/auth/google');
-  assert.equal(JSON.parse(login.options.body).credential,'synthetic-id-token');
-  assert.equal(login.options.headers['X-SST-Request'],'1');
-  assert.equal(document.querySelector('#workspace-shell').hidden,false);
-  assert.equal(document.querySelector('#login-layout').hidden,true);
+  const requestsBeforeCallback=requests.length;
+  configuration.callback({credential:'synthetic-id-token'});
+  assert.equal(submittedForm.action,'/api/auth/google/complete');
+  assert.equal(submittedForm.method,'POST');
+  assert.equal(submittedForm.children[0].name,'credential');
+  assert.equal(submittedForm.children[0].value,'synthetic-id-token');
+  assert.equal(requests.some(r=>r.path==='/api/auth/google'),false);
+  assert.equal(requests.length,requestsBeforeCallback);
+  assert.match(document.querySelector('#signin-status').textContent,/Finishing Google sign-in/);
   assert.equal(timers.size,0);
   console.log('Google button contract, click feedback and authenticated transition: passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

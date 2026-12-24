@@ -48,18 +48,26 @@ class Api:
             if method=='POST':
                 if env.get('HTTP_ORIGIN')!=self.origin or env.get('HTTP_X_SST_REQUEST')!='1':
                     return finish(403,{'error':'Same-origin application request required'})
-                if env.get('CONTENT_TYPE','').split(';')[0].strip()!='application/json':
-                    return finish(415,{'error':'JSON request required'})
+                content_type=env.get('CONTENT_TYPE','').split(';')[0].strip().lower()
                 length=int(env.get('CONTENT_LENGTH') or 0)
                 if not 0<length<=65536:
                     return finish(413,{'error':'Request body is missing or too large'})
-                payload=json.loads(env['wsgi.input'].read(length))
+                raw_body=env['wsgi.input'].read(length)
+                if path=='/api/auth/google/complete' and content_type=='application/x-www-form-urlencoded':
+                    form=parse_qs(raw_body.decode('utf-8'),keep_blank_values=True,strict_parsing=True,max_num_fields=5)
+                    if set(form)!={'credential'} or len(form['credential'])!=1:
+                        raise ValueError('Invalid sign-in form')
+                    payload={'credential':form['credential'][0]}
+                elif content_type=='application/json':
+                    payload=json.loads(raw_body)
+                else:
+                    return finish(415,{'error':'JSON request required'})
                 if not isinstance(payload,dict):
                     raise ValueError('JSON object required')
             if path=='/api/auth/config' and method=='GET':
                 return finish(200,{'googleEnabled':self.google_login is not None,
                     'googleClientId':self.google_login.client_id if self.google_login else None,'domain':'pw.live'})
-            if path in ('/api/auth/google/start','/api/auth/google') and method=='POST':
+            if path in ('/api/auth/google/start','/api/auth/google','/api/auth/google/complete') and method=='POST':
                 if not self.google_login:
                     return finish(503,{'error':'PW Google sign-in is not configured. Contact your workspace administrator.'})
                 if path.endswith('/start'):
@@ -68,14 +76,26 @@ class Api:
                     return finish(200,{'nonce':nonce})
                 if not google_binding:
                     return finish(401,{'error':'Sign-in expired. Please try again.'})
-                identity=self.google_login.identity(payload.get('credential'))
-                session=self.store.google_login(google_binding,identity)
+                try:
+                    identity=self.google_login.identity(payload.get('credential'))
+                    session=self.store.google_login(google_binding,identity)
+                except AccessError as error:
+                    self.store.discard_google_login(google_binding)
+                    headers.append(('Set-Cookie','__Host-sst_google=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'))
+                    if path.endswith('/complete'):
+                        location='/?error=DomainNotAllowed' if str(error)=='Only @pw.live Google accounts are allowed to sign in.' else '/?error=SignInFailed'
+                        headers.append(('Location',location))
+                        return finish(303,{'ok':False})
+                    raise
                 # The login challenge is one-time and its database row has just
                 # been consumed. Let this short-lived browser cookie expire
                 # naturally so the proxy only has to forward the session cookie.
                 # Some serverless fetch runtimes combine multiple Set-Cookie
                 # headers, which can make browsers reject the session cookie.
                 headers.append(('Set-Cookie',f'__Host-sst_session={session}; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=43200'))
+                if path.endswith('/complete'):
+                    headers.append(('Location','/#updates'))
+                    return finish(303,{'ok':True})
                 return finish(200,{'user':self.store.user(session)})
             if path=='/api/session' and method=='GET':
                 # This boolean helps distinguish a browser cookie-delivery

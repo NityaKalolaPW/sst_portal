@@ -30,6 +30,8 @@ function loadGoogleLibrary() {
 }
 
 async function prepareGoogleSignIn() {
+  const returnError = new URLSearchParams(location.search).get('error');
+  if (returnError === 'DomainNotAllowed' || returnError === 'SignInFailed') history.replaceState(null, '', '/#updates');
   const version = ++signInGeneration;
   clearTimeout(signInWatchdog);
   clearTimeout(signInExpiry);
@@ -39,7 +41,9 @@ async function prepareGoogleSignIn() {
   $('#signin-panel').hidden = false;
   $('#retry-signin').hidden = true;
   button.replaceChildren();
-  status.textContent = 'Preparing Google sign-in…';
+  status.textContent = returnError === 'DomainNotAllowed'
+    ? 'Only @pw.live Google accounts are allowed to sign in.'
+    : returnError === 'SignInFailed' ? 'Google sign-in could not be completed. Please retry.' : 'Preparing Google sign-in…';
   try {
     const config = await api('/api/auth/config');
     if (user || version !== signInGeneration) return;
@@ -52,31 +56,25 @@ async function prepareGoogleSignIn() {
     window.google.accounts.id.initialize({client_id: config.googleClientId, nonce: flow.nonce,
       hd: 'pw.live', auto_select: false, ux_mode: 'popup',
       use_fedcm_for_button: true, button_auto_select: false,
-      callback: async response => {
+      callback: response => {
         if (user || version !== signInGeneration) return;
         clearTimeout(signInWatchdog);
         clearTimeout(signInExpiry);
-        status.textContent = 'Signing in…';
+        status.textContent = 'Finishing Google sign-in…';
         button.hidden = true;
         try {
-          const result = await api('/api/auth/google', {credential: response.credential});
-          if (version !== signInGeneration) return;
-          // Do not switch the UI based only on the JSON body. Confirm that
-          // the browser accepted the HttpOnly cookie and the API can read it.
-          const confirmed = await api('/api/session');
-          if (version !== signInGeneration) return;
-          if (!confirmed.user && !confirmed.sessionCookiePresent) {
-            throw new Error('Google sign-in completed, but the browser did not send the session cookie back to Render. Check that this tab is on https://sst-connect-ten.vercel.app and retry.');
-          }
-          if (!confirmed.user) {
-            throw new Error('Google sign-in completed and Render received a session cookie, but could not find an active session in Supabase. The login session write and lookup need investigation.');
-          }
-          if (confirmed.user.id !== result.user?.id) {
-            throw new Error('Google sign-in completed, but the workspace session was not saved. Please retry; if this repeats, the Render API deployment needs attention.');
-          }
-          setUser(confirmed.user);
-          status.textContent = '';
-          await refresh();
+          if (typeof response.credential !== 'string' || !response.credential) throw new Error('Google did not return a sign-in credential. Please retry.');
+          const form = document.createElement('form');
+          form.method = 'POST';
+          form.action = '/api/auth/google/complete';
+          form.hidden = true;
+          const credential = document.createElement('input');
+          credential.type = 'hidden';
+          credential.name = 'credential';
+          credential.value = response.credential;
+          form.append(credential);
+          document.body.append(form);
+          form.submit();
         } catch (error) {
           if (version !== signInGeneration) return;
           status.textContent = error.message;
@@ -98,7 +96,10 @@ async function prepareGoogleSignIn() {
         }, 20000);
       }
     });
-    status.textContent = 'Only managed @pw.live Google accounts can access this workspace.';
+    status.textContent = returnError === 'DomainNotAllowed'
+      ? 'Only @pw.live Google accounts are allowed to sign in.'
+      : returnError === 'SignInFailed' ? 'Google sign-in could not be completed. Please retry.'
+      : 'Only managed @pw.live Google accounts can access this workspace.';
     // Stop accepting clicks before the ten-minute server challenge expires.
     signInExpiry = setTimeout(() => {
       if (user || version !== signInGeneration) return;
