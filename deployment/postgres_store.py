@@ -234,3 +234,29 @@ class PostgresStore:
         with self.connection() as db:
             row = db.execute('SELECT payload FROM sst_connect.directory WHERE id=1').fetchone()
             return row['payload'] if row else {'schemaVersion':1,'state':'not_imported','observedAt':None,'forms':[],'escalations':[]}
+
+    def catalog_batches(self, query='', offset=0, limit=50):
+        if not isinstance(query, str) or len(query) > 120:
+            raise ValueError('Batch search is too long')
+        if type(offset) is not int or not 0 <= offset <= 1000000:
+            raise ValueError('Invalid batch page')
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError('Invalid batch page size')
+        terms=[term.casefold() for term in query.split()]
+        predicates=[];params=[]
+        for term in terms:
+            predicates.append("strpos(lower(payload::text),%s)>0")
+            params.append(term)
+        where=' AND '.join(predicates) if predicates else 'TRUE'
+        with self.connection() as db:
+            total=db.execute(f'SELECT count(*) AS count FROM sst_connect.catalog_batches WHERE {where}',params).fetchone()['count']
+            rows=db.execute(f'''SELECT batch_id AS "batchId",name,status,payload->'exam' AS exam,
+                payload->>'primaryExam' AS "primaryExam",payload->>'class' AS class,
+                payload->>'language' AS language,payload->>'mode' AS mode,
+                payload->'fee' AS fee,payload->>'startDate' AS "startDate",
+                payload->>'endDate' AS "endDate",payload->>'registrationEndDate' AS "registrationEndDate",
+                payload->>'isTestingBatch' AS "isTestingBatch",payload->'catalogCategories' AS categories,
+                payload->>'batchPageUrl' AS "sourceUrl",payload->>'sourceObservedAt' AS "sourceObservedAt"
+                FROM sst_connect.catalog_batches WHERE {where} ORDER BY lower(name),batch_id LIMIT %s OFFSET %s''',
+                [*params,limit,offset]).fetchall()
+        return {'items':rows,'total':total,'offset':offset,'limit':limit}

@@ -91,6 +91,9 @@ class Api:
                 return finish(401,{'error':'Sign in to continue'})
             if path=='/api/directory' and method=='GET':
                 return finish(200,self.store.directory())
+            if path=='/api/batches' and method=='GET':
+                query=parse_qs(env.get('QUERY_STRING',''))
+                return finish(200,self.store.catalog_batches(query.get('q',[''])[0],int(query.get('offset',['0'])[0])))
             if path=='/api/issues' and method=='GET':
                 query=parse_qs(env.get('QUERY_STRING',''))
                 before=query.get('before',[None])[0]

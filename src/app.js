@@ -9,6 +9,9 @@ let state = 'loading';
 let selectedView = 'all';
 let opener;
 let directoryGeneration = 0;
+const batchPageSize = 50;
+let batchOffset = 0;
+let batchRequest = 0;
 
 function node(tag, className, value) {
   const el = document.createElement(tag);
@@ -129,17 +132,20 @@ function render() {
 }
 
 function navigate() {
-  selectedView = ['forms', 'escalations', 'updates', 'users'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'all';
-  $('#directory-view').hidden = ['updates','users'].includes(selectedView);
+  selectedView = ['forms', 'escalations', 'updates', 'users', 'batches'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'all';
+  $('#directory-view').hidden = ['updates','users','batches'].includes(selectedView);
+  $('#batches-view').hidden = selectedView !== 'batches';
   $('#updates-view').hidden = selectedView !== 'updates';
   $('#users-view').hidden = selectedView !== 'users';
   const config = {all: ['Find support', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.'],
     forms: ['Forms directory', 'The right form. The right action.', 'Find the source instructions and see who needs to fill the form.'],
     escalations: ['Escalation contacts', 'Find the right contact.', 'Look up category, product and e-commerce contact mappings.'],
     updates: ['Issues & updates', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.'],
-    users: ['User access', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.']}[selectedView];
+    users: ['User access', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.'],
+    batches: ['Batch lookup', 'Search the public catalog.', 'Find a batch and check its listed details.']}[selectedView];
   ['#breadcrumb', '#page-title', '#page-description'].forEach((id, i) => $(id).textContent = config[i]);
   document.querySelectorAll('[data-view]').forEach(a => { if (a.dataset.view === selectedView) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  if (selectedView === 'batches') { loadBatches(); return; }
   if (['updates','users'].includes(selectedView)) return;
   elements.group.replaceChildren(new Option('All groups', ''));
   const base = selectedView === 'forms' ? directory.forms : selectedView === 'escalations' ? directory.escalations : [...directory.forms, ...directory.escalations];
@@ -158,6 +164,47 @@ elements.dialog.addEventListener('close', () => opener?.focus());
 document.addEventListener('keydown', event => { if (event.key === '/' && !['updates','users'].includes(selectedView) && !elements.dialog.open && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); elements.search.focus(); } });
 window.addEventListener('hashchange', navigate);
 navigate();
+
+async function loadBatches() {
+  const request = ++batchRequest;
+  $('#batch-status').textContent = 'Loading active batches…';
+  $('#batch-results').replaceChildren();
+  const params = new URLSearchParams({q: $('#batch-search').value.trim(), offset: String(batchOffset)});
+  try {
+    const response = await fetch(`/api/batches?${params}`, {cache: 'no-store'});
+    if (request !== batchRequest) return;
+    if (response.status === 401) { $('#batch-status').textContent = 'Sign in with your PW account to view batches.'; return; }
+    if (!response.ok) throw new Error('Unavailable');
+    const data = await response.json();
+    if (!Array.isArray(data.items) || !Number.isInteger(data.total)) throw new Error('Invalid response');
+    $('#batch-status').textContent = data.total ? `${data.total.toLocaleString()} active public-catalog batches` : 'No synced batches are available yet. Run a successful catalog sync, then refresh.';
+    $('#batch-page').textContent = data.total ? `Showing ${batchOffset + 1}–${Math.min(batchOffset + data.items.length, data.total)} of ${data.total}` : '';
+    $('#batch-prev').hidden = batchOffset === 0;
+    $('#batch-next').hidden = batchOffset + batchPageSize >= data.total;
+    const cards = data.items.map(batch => {
+      const article = node('article', 'batch-card');
+      article.append(node('h2', '', batch.name));
+      article.append(node('p', 'muted small', `Batch ID: ${batch.batchId}`));
+      const metadata = [batch.exam, batch.primaryExam, batch.class && `Class ${batch.class}`, batch.language, batch.mode].filter(Boolean).map(v => Array.isArray(v) ? v.join(', ') : v);
+      article.append(node('p', 'batch-meta', metadata.join(' · ') || 'Batch details are limited in the public catalog.'));
+      const fee = batch.fee || {};
+      article.append(node('p', '', `Listed fee: ${fee.total == null ? 'Not provided' : `${fee.total}${fee.currency ? ` ${fee.currency}` : ''}`}`));
+      article.append(node('p', 'muted small', `Start: ${batch.startDate || 'not listed'} · End: ${batch.endDate || 'not listed'} · Testing batch: ${batch.isTestingBatch === 'true' ? 'Yes' : batch.isTestingBatch === 'false' ? 'No' : 'Not listed'}`));
+      const categories = Array.isArray(batch.categories) ? batch.categories : [];
+      if (categories.length) article.append(node('p', 'muted small', `Catalog: ${categories.join(', ')}`));
+      if (batch.sourceUrl) article.append(external('Check PW public source ↗', batch.sourceUrl));
+      if (batch.sourceObservedAt) article.append(node('p', 'muted small', `Catalog snapshot ${observed(batch.sourceObservedAt)}`));
+      return article;
+    });
+    $('#batch-results').replaceChildren(...cards);
+  } catch {
+    if (request === batchRequest) $('#batch-status').textContent = 'Batch catalog could not be loaded. Please try again.';
+  }
+}
+$('#batch-search-button').addEventListener('click', () => { batchOffset = 0; loadBatches(); });
+$('#batch-search').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); batchOffset = 0; loadBatches(); } });
+$('#batch-prev').addEventListener('click', () => { batchOffset = Math.max(0, batchOffset - batchPageSize); loadBatches(); });
+$('#batch-next').addEventListener('click', () => { batchOffset += batchPageSize; loadBatches(); });
 async function loadDirectory() {
 const generation=++directoryGeneration;
 try {

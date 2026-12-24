@@ -18,6 +18,7 @@
       <a href="#forms" data-view="forms"><span aria-hidden="true">▤</span> Forms directory</a>
       <a href="#escalations" data-view="escalations"><span aria-hidden="true">↗</span> Escalation contacts</a>
       <a href="#updates" data-view="updates"><span aria-hidden="true">◉</span> Issues &amp; updates</a>
+      <a href="#batches" data-view="batches"><span aria-hidden="true">▦</span> Batch lookup</a>
       <a id="users-nav" href="#users" data-view="users" hidden><span aria-hidden="true">♧</span> User access</a>
     </nav>
     <div class="side-footer"><span class="local-dot"></span> Local preview<p>Source directory &amp; team updates</p><div class="team"><span class="team-icon">PW</span><span>Student Support Team<small>Agent workspace</small></span></div></div>
@@ -31,6 +32,14 @@
         <div id="google-signin-button"></div>
         <p id="signin-status" role="status" aria-live="polite"></p>
         <button id="retry-signin" class="secondary-button" type="button" hidden>Retry Google sign-in</button>
+      </section>
+      <section id="batches-view" aria-labelledby="batches-title" hidden>
+        <div class="intro"><div><div class="eyebrow">PUBLIC CATALOG</div><h1 id="batches-title">Batch lookup</h1><p>Search active batches found in PW’s public catalog.</p></div><div class="read-only">Read only · source status: Active</div></div>
+        <div class="search-panel batch-search"><label for="batch-search">Search by batch, exam, class or language</label><div class="batch-search-row"><input id="batch-search" type="search" maxlength="120" placeholder="Try Arjuna, NEET, Class 11…"><button id="batch-search-button" class="publish-button" type="button">Search</button></div></div>
+        <p id="batch-status" class="update-status" role="status" aria-live="polite"></p>
+        <div id="batch-results" class="batch-results"></div>
+        <div class="issue-pagination"><button id="batch-prev" class="secondary-button" type="button" hidden>Previous</button><span id="batch-page" class="muted small"></span><button id="batch-next" class="secondary-button" type="button" hidden>Next</button></div>
+        <p class="muted small">Prices and dates reflect the last successful catalog sync. Confirm current details on the linked PW page before relying on them.</p>
       </section>
       <section id="updates-view" aria-labelledby="updates-title" hidden>
         <div class="intro"><div><div class="eyebrow">TEAM ANNOUNCEMENTS</div><h1 id="updates-title">Issues &amp; updates</h1><p>Updates published by your workspace administrators.</p></div></div>
