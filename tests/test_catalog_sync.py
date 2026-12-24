@@ -69,8 +69,8 @@ class CatalogSyncTests(unittest.TestCase):
             with self.assertRaises(ValueError): check_baseline(after, before)
 
     def test_content_hash_ignores_observation_time_but_detects_price(self):
-        a = {'name': 'Synthetic', 'fee': {'total': '100.25'}, 'sourceObservedAt': 'a', 'sourceUrl': 'a'}
-        b = copy.deepcopy(a);b.update(sourceObservedAt='b', sourceUrl='b')
+        a = {'name': 'Synthetic', 'fee': {'total': '100.25'}, 'sourceObservedAt': 'a', 'sourceUrl': 'a', 'groups': ['a','b']}
+        b = copy.deepcopy(a);b.update(sourceObservedAt='b', sourceUrl='b', groups=['b','a'])
         self.assertEqual(payload_hash(a), payload_hash(b))
         b['fee']['total'] = '101.25'
         self.assertNotEqual(payload_hash(a), payload_hash(b))

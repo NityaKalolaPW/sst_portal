@@ -73,6 +73,8 @@ def check_baseline(summary, previous):
 
 def payload_hash(payload):
     content = {k: v for k, v in payload.items() if k not in ('sourceObservedAt', 'sourceUrl')}
+    if 'groups' in content:
+        content['groups'] = sorted(set(content['groups']))
     return sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
