@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 from uuid import uuid4
+from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
@@ -84,6 +85,16 @@ def main():
             try: store.fail(run_id, code)
             except Exception: pass
         result = {'runId': run_id, 'status': 'failed', 'errorCode': code}
+        if code == 'new_source_discovery_gap':
+            try:
+                discovery = json.loads((folder / 'discovery.json').read_text(encoding='utf-8'))
+                result['discoveryGaps'] = [
+                    {'path': urlsplit(str(entry.get('item', ''))).path,
+                     'error': entry.get('error'), 'status': entry.get('status')}
+                    for entry in discovery.get('errors', [])
+                ]
+            except Exception:
+                result['discoveryGaps'] = 'details_unavailable'
         (folder / 'sync-result.json').write_text(json.dumps(result), encoding='utf-8')
         print(json.dumps(result), file=sys.stderr)
         return 1
