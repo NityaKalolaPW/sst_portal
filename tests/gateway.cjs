@@ -26,6 +26,8 @@ async function main(){
  assert.equal((await invoke(handler,{url:'https://untrusted.example/api/issues'})).status,400);
  assert.equal((await invoke(handler,{method:'DELETE'})).status,405);
  assert.equal((await invoke(handler,{method:'POST',headers:{origin:'https://attacker.example','x-sst-request':'1'},body:{}})).status,403);
+ const fallbackCookie=await invoke(createHandler({config,fetcher:async()=>({status:200,headers:{getSetCookie:()=>[],get:key=>key==='set-cookie'?'__Host-sst_session=fallback; Path=/; Secure; HttpOnly':key==='content-type'?'application/json':null},arrayBuffer:async()=>new Uint8Array()})}));
+ assert.equal(fallbackCookie.headers['set-cookie'],'__Host-sst_session=fallback; Path=/; Secure; HttpOnly');
  assert.equal((await invoke(handler,{method:'POST',body:'x'.repeat(65537)})).status,413);
  assert.equal((await invoke(createHandler({config:{}}))).status,503);
  assert.equal((await invoke(createHandler({config:{...config,SST_API_ORIGIN:'http://insecure.example'}}))).status,503);

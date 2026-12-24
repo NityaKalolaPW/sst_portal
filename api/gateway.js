@@ -57,10 +57,15 @@ function createHandler({config = process.env, fetcher = fetch} = {}) {
       res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      if (typeof upstream.headers.getSetCookie === 'function') {
-        const cookies = upstream.headers.getSetCookie();
-        if (cookies.length) res.setHeader('Set-Cookie', cookies);
-      } else if (upstream.headers.get('set-cookie')) res.setHeader('Set-Cookie', upstream.headers.get('set-cookie'));
+      let cookies = typeof upstream.headers.getSetCookie === 'function' ? upstream.headers.getSetCookie() : [];
+      // Some fetch implementations expose getSetCookie() but return an empty
+      // list for upstream responses. The fallback is safe because the auth
+      // success response now emits exactly one cookie.
+      if (!cookies.length) {
+        const cookie = upstream.headers.get('set-cookie');
+        if (cookie) cookies = [cookie];
+      }
+      if (cookies.length) res.setHeader('Set-Cookie', cookies);
       res.end(Buffer.from(await upstream.arrayBuffer()));
     } catch { return reply(502, 'API is temporarily unavailable'); }
   };
