@@ -81,7 +81,7 @@ def get(url):
     if body.exists() and meta.exists():
         with lock:stats['cached']+=1
         return body.read_bytes(),json.loads(meta.read_text())
-    for attempt in range(2):
+    for attempt in range(5):
         with lock:
             delay=max(0,next_request-time.monotonic())
             next_request=max(next_request,time.monotonic())+0.25
@@ -98,11 +98,13 @@ def get(url):
             with lock:stats['network']+=1;stats['bytes']+=len(raw)
             return raw,observation
         except HTTPError as error:
-            if error.code in (429,502,503,504) and attempt==0:
-                time.sleep(min(30,int(error.headers.get('Retry-After','3')) if error.headers.get('Retry-After','3').isdigit() else 3));continue
+            if error.code in (429,500,502,503,504) and attempt<4:
+                retry=error.headers.get('Retry-After','')
+                delay=min(60,int(retry)) if retry.isdigit() else min(30,2**(attempt+1))
+                time.sleep(delay);continue
             raise
-        except (TimeoutError,ConnectionError):
-            if attempt==0:time.sleep(2);continue
+        except (TimeoutError,ConnectionError, OSError):
+            if attempt<4:time.sleep(min(30,2**(attempt+1)));continue
             raise
 
 
@@ -263,7 +265,8 @@ def collect(discovery_name='discovery.json'):
             except Exception as error:errors.append({'item':[gid,page],'error':type(error).__name__,'status':getattr(error,'code',None)})
             completed+=1
             if completed%50==0 or completed==len(tasks):
-                print(f'CATALOG pages={completed}/{len(tasks)} unique_batches={len(batches)} errors={len(errors)}',flush=True)
+                kinds=Counter(f"{e['error']}:{e.get('status','')}" for e in errors)
+                print(f'CATALOG pages={completed}/{len(tasks)} unique_batches={len(batches)} errors={len(errors)} error_types={dict(kinds)}',flush=True)
     for group in groups.values():
         expected_pages=ceil(group['expected']/group['limit']) if group['limit'] else 1
         group['missingPages']=[p for p in range(1,expected_pages+1) if str(p) not in group['pages']]
