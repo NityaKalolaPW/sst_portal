@@ -35,7 +35,7 @@ The scheduler uses the existing GitHub repository; the frontend/backend remain o
 
 - `sst_connect.catalog_batches`: batch ID, source metadata, content hash, first/last seen, last changed, last successful observation's run ID.
 - `sst_connect.catalog_sync_runs`: start/finish, running/success/failed, sanitized error class, counts and change summary.
-- Complete pagination, fresh observations and exact source IDs are required. Unexpected discovery errors fail publication. Five known obsolete/redirect paths are reported as warnings; the source inventory remains public-scope only.
+- Complete pagination, fresh observations and exact source IDs are required. Stale sitemap batch-listing URLs returning 404 and the two known School Prep listing redirects are reported as warnings; timeout/server errors and other discovery failures block publication. The source inventory remains public-scope only.
 - A drop exceeding 20% in batch/group/category counts from the last successful run blocks publication for manual review.
 - Missing batches remain stored with their previous `last_seen_run`; absence does not imply inactive. Compare against the latest successful run when identifying currently observed records.
 - Updates and the success marker share one database transaction/advisory lock. A rerun cannot duplicate batch IDs. A new observation refreshes last-seen even when business fields are unchanged.

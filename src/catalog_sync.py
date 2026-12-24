@@ -6,14 +6,23 @@ import json
 import re
 
 PROJECT = 'hrzdnklcqcbygsvugowk'
-# Published obsolete paths/redirects observed during the reviewed pilot.
-KNOWN_GAPS = {
-    ('https://www.pw.live/law/law/batches', 'HTTPError', 404),
-    ('https://www.pw.live/nursing/nursing/batches', 'HTTPError', 404),
-    ('https://www.pw.live/meded/batches', 'HTTPError', 404),
-    ('https://www.pw.live/school-prep/class-11/batches', 'ValueError', None),
-    ('https://www.pw.live/school-prep/class-12/batches', 'ValueError', None),
+EXPECTED_REDIRECT_PATHS = {
+    '/school-prep/class-11/batches', '/school-prep/class-12/batches',
 }
+
+
+def expected_obsolete_listing(error):
+    """Ignore dead sitemap listing URLs and the two known school-prep redirects.
+
+    Every discovered category ID is still queried and its complete pagination is
+    still required below. A timeout, server error or malformed sitemap is fatal.
+    """
+    from urllib.parse import urlsplit
+    path = urlsplit(str(error.get('item', ''))).path
+    return ((error.get('error') == 'HTTPError' and error.get('status') == 404
+             and path.endswith('/batches'))
+            or (error.get('error') == 'ValueError' and error.get('status') is None
+                and path in EXPECTED_REDIRECT_PATHS))
 
 
 def load_snapshot(folder, now=None, minimum_groups=10):
@@ -25,7 +34,7 @@ def load_snapshot(folder, now=None, minimum_groups=10):
     now = now or datetime.now(timezone.utc)
     if not discovery.get('categories') or discovery.get('unvisitedListingPaths') or discovery.get('sitemapErrors'):
         raise ValueError('Discovery is incomplete')
-    if any((e.get('item'), e.get('error'), e.get('status')) not in KNOWN_GAPS for e in discovery.get('errors', [])):
+    if any(not expected_obsolete_listing(e) for e in discovery.get('errors', [])):
         raise ValueError('Unexpected source discovery failure; review before publishing')
     if audit.get('errors') or audit.get('conflicts') or len(groups) < minimum_groups:
         raise ValueError('Collection has errors, conflicts, or insufficient coverage')

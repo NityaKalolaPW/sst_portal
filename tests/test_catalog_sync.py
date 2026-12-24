@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from src.catalog_sync import load_snapshot, check_baseline, payload_hash, validate_connection_target
+from src.catalog_sync import load_snapshot, check_baseline, payload_hash, validate_connection_target, expected_obsolete_listing
 from src import public_catalog
 
 
@@ -50,6 +50,20 @@ class CatalogSyncTests(unittest.TestCase):
             self.data['collection-audit.json'][key] = []
         self.data['discovery.json']['errors'] = [{'item': 'https://www.pw.live/new/batches', 'error': 'HTTPError', 'status': 503}]
         with self.assertRaises(ValueError): self.load()
+
+    def test_dead_sitemap_paths_and_known_school_redirects_are_warnings(self):
+        warnings = [
+            {'item':'https://www.pw.live/kerala-board/class-12/batches','error':'HTTPError','status':404},
+            {'item':'https://www.pw.live/school-prep/class-11/batches','error':'ValueError','status':None},
+        ]
+        self.data['discovery.json']['errors'] = warnings
+        _, summary = self.load()
+        self.assertEqual(summary['discoveryWarnings'], warnings)
+        for error in (
+            {'item':'https://www.pw.live/neet/batches','error':'HTTPError','status':503},
+            {'item':'https://www.pw.live/private','error':'ValueError','status':None},
+        ):
+            self.assertFalse(expected_obsolete_listing(error))
 
     def test_stale_wrong_org_and_empty_catalog_rejected(self):
         record = self.data['listing-batches.json'][self.bid]
