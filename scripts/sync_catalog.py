@@ -28,20 +28,25 @@ def main():
     folder.mkdir(parents=True, exist_ok=False)
     db = store = None
     started = False
+    stage = 'database_configuration'
     try:
         if args.write_db:
             dsn = os.environ.get('SST_CATALOG_DATABASE_URL', '')
             if not dsn:
-                raise ValueError('SST_CATALOG_DATABASE_URL is required')
+                raise RuntimeError('secret_missing')
             db = connect(dsn); store = CatalogStore(db)
             store.start(run_id); started = True
+        stage = 'public_catalog_discovery'
         public_catalog.configure(folder)
         public_catalog.discover()
         # Separate discovery warnings from API/pagination failures.
         public_catalog.errors.clear()
+        stage = 'public_catalog_collection'
         public_catalog.collect()
+        stage = 'snapshot_validation'
         batches, summary = load_snapshot(folder)
         if store:
+            stage = 'database_publication'
             summary = store.publish(run_id, batches, summary)
         public_catalog.report()
         result = {'runId': run_id, 'status': 'success' if store else 'dry_run', **summary}
@@ -50,7 +55,31 @@ def main():
         return 0
     except Exception as error:
         # Exception messages/DSNs/source bodies must never reach CI logs.
-        code = type(error).__name__
+        detail = str(error)
+        safe_reasons = {
+            'Use the dedicated SST runtime connection for the confirmed project': 'runtime_dsn_user_or_project_mismatch',
+            'Discovery is incomplete': 'discovery_incomplete',
+            'Unexpected source discovery failure; review before publishing': 'new_source_discovery_gap',
+            'Collection has errors, conflicts, or insufficient coverage': 'collection_incomplete_or_conflicting',
+            'Missing pagination limit': 'missing_page_limit',
+            'Missing pagination page': 'missing_pagination_page',
+            'Invalid batch rows': 'invalid_batch_rows',
+            'Source count mismatch or repeated page': 'source_count_mismatch_or_duplicate_page',
+            'Batch identity coverage mismatch': 'batch_identity_coverage_mismatch',
+            'Invalid batch identity': 'invalid_batch_identity',
+            'Snapshot is stale or has invalid observation times': 'snapshot_stale_or_invalid_time',
+            'Unexpected source organization': 'unexpected_source_organization',
+            'No active batches; refusing empty publication': 'no_active_batches',
+            'Coverage dropped over 20%; existing inventory preserved for review': 'coverage_drop_over_20_percent',
+        }
+        reason = safe_reasons.get(detail)
+        code = reason or {
+            'database_configuration': 'database_secret_or_connection_failed',
+            'public_catalog_discovery': 'public_catalog_discovery_failed',
+            'public_catalog_collection': 'public_catalog_collection_failed',
+            'snapshot_validation': 'snapshot_validation_failed',
+            'database_publication': 'database_publication_failed',
+        }.get(stage, type(error).__name__)
         if store and started:
             try: store.fail(run_id, code)
             except Exception: pass
