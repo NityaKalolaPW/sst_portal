@@ -7,34 +7,37 @@
   <link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
-<body>
+<body class="session-loading">
+<div id="session-loading" class="session-loader" role="status">Connecting to your workspace…</div>
+<div id="login-layout" class="login-layout" hidden>
+      <section id="signin-panel" class="search-panel signin-panel" aria-labelledby="signin-title" hidden>
+        <a class="login-brand" href="/" aria-label="SST Connect"><span class="brand-mark">S</span><span>SST Connect<small>PHYSICS WALLAH</small></span></a><div class="eyebrow">YOUR AGENT WORKSPACE</div><h2 id="signin-title">Welcome to SST Connect</h2>
+        <p>Find batch information, team updates and support resources.<br>Sign in with your <strong>@pw.live</strong> Google account.</p>
+        <div id="google-signin-button"></div>
+        <p id="signin-status" role="status" aria-live="polite"></p>
+        <button id="retry-signin" class="secondary-button" type="button" hidden>Retry Google sign-in</button>
+        <p class="login-footnote">For the Physics Wallah Student Support Team.</p>
+      </section>
+</div>
+<noscript>Enable JavaScript to sign in to SST Connect.</noscript>
 <a class="skip" href="#main">Skip to directory</a>
-<div class="shell">
+<div class="shell" id="workspace-shell" hidden>
   <aside>
-    <a class="brand" href="#all"><span class="brand-mark">S</span><span>SST Connect<small>PHYSICS WALLAH</small></span></a>
+    <a class="brand" href="#updates"><span class="brand-mark">S</span><span>SST Connect<small>PHYSICS WALLAH</small></span></a>
     <div class="nav-label">AGENT WORKSPACE</div>
     <nav aria-label="Workspace">
-      <a href="#all" data-view="all"><span aria-hidden="true">⌕</span> Find support</a>
-      <a href="#forms" data-view="forms"><span aria-hidden="true">▤</span> Forms directory</a>
-      <a href="#escalations" data-view="escalations"><span aria-hidden="true">↗</span> Escalation contacts</a>
-      <a href="#updates" data-view="updates"><span aria-hidden="true">◉</span> Issues &amp; updates</a>
-      <a href="#batches" data-view="batches"><span aria-hidden="true">▦</span> Batch lookup</a>
-      <a id="users-nav" href="#users" data-view="users" hidden><span aria-hidden="true">♧</span> User access</a>
+      <a href="#updates" data-view="updates"><span aria-hidden="true">◉</span> Home</a>
+      <a href="#batches" data-view="batches"><span aria-hidden="true">▦</span> Batch details</a>
+      <a href="#all" data-view="all"><span aria-hidden="true">⌕</span> Help guides</a>
     </nav>
     <div class="side-footer"><span class="local-dot"></span> Local preview<p>Source directory &amp; team updates</p><div class="team"><span class="team-icon">PW</span><span>Student Support Team<small>Agent workspace</small></span></div></div>
   </aside>
   <div class="workspace">
-    <header><span>Workspace <span class="slash">/</span> <b id="breadcrumb">Find support</b></span><div class="header-actions"><a id="notification-link" href="#updates">Notifications <span id="unread-badge" hidden>0</span></a><span id="signed-in-name" hidden></span><button id="sign-out" class="secondary-button" type="button" hidden>Sign out</button><span class="internal">INTERNAL PW</span></div></header>
+    <header><span>Workspace <span class="slash">/</span> <b id="breadcrumb">Find support</b></span><div class="header-actions">      <a id="users-nav" href="#users" data-view="users" hidden><span aria-hidden="true">♧</span> Manage workspace</a><a id="notification-link" href="#updates">Notifications <span id="unread-badge" hidden>0</span></a><span id="signed-in-name" hidden></span><button id="sign-out" class="secondary-button" type="button" hidden>Sign out</button><span class="internal">INTERNAL PW</span></div></header>
     <main id="main" tabindex="-1">
-      <section id="signin-panel" class="search-panel signin-panel" aria-labelledby="signin-title" hidden>
-        <div class="eyebrow">PW WORKSPACE</div><h2 id="signin-title">Sign in to SST Connect</h2>
-        <p>Continue with your managed <strong>@pw.live</strong> Google account.</p>
-        <div id="google-signin-button"></div>
-        <p id="signin-status" role="status" aria-live="polite"></p>
-        <button id="retry-signin" class="secondary-button" type="button" hidden>Retry Google sign-in</button>
-      </section>
+
       <section id="batches-view" aria-labelledby="batches-title" hidden>
-        <div class="intro"><div><div class="eyebrow">PUBLIC CATALOG</div><h1 id="batches-title">Batch lookup</h1><p>Search active batches found in PW’s public catalog.</p></div><div class="read-only">Read only · source status: Active</div></div>
+        <div class="intro"><div><div class="eyebrow">PUBLIC CATALOG</div><h1 id="batches-title">Batch details</h1><p>Search active batches found in PW’s public catalog.</p></div><div class="read-only">Read only · source status: Active</div></div>
         <div class="search-panel batch-search"><label for="batch-search">Search by batch, exam, class or language</label><div class="batch-search-row"><input id="batch-search" type="search" maxlength="120" placeholder="Try Arjuna, NEET, Class 11…"><button id="batch-search-button" class="publish-button" type="button">Search</button></div></div>
         <p id="catalog-sync-status" class="catalog-sync-status" role="status" aria-live="polite">Checking catalog sync status…</p>
         <p id="batch-status" class="update-status" role="status" aria-live="polite"></p>
@@ -43,27 +46,30 @@
         <p class="muted small">Prices and dates reflect the last successful catalog sync. Confirm current details on the linked PW page before relying on them.</p>
       </section>
       <section id="updates-view" aria-labelledby="updates-title" hidden>
-        <div class="intro"><div><div class="eyebrow">TEAM ANNOUNCEMENTS</div><h1 id="updates-title">Issues &amp; updates</h1><p>Updates published by your workspace administrators.</p></div></div>
+        <div class="intro"><div><div class="eyebrow">TEAM ANNOUNCEMENTS</div><h1 id="updates-title">Home</h1><p>Updates published by your workspace administrators.</p></div></div>
         <div id="access-message" class="directory-note"><p>Sign in above with your PW Google account. If your administrator provided a private access link, you can also use that link.</p></div>
         <div id="issue-live" class="update-status" role="status" aria-live="polite"></div>
-        <form id="publish-issue" class="search-panel" hidden>
+
+        <div id="issue-feed-section" hidden><div class="results-header"><h2>Published updates</h2><button id="refresh-issues" class="secondary-button" type="button">Refresh</button></div><div class="issue-filters"><label for="issue-search">Search updates<input id="issue-search" type="search" maxlength="200" placeholder="Search issue titles and details…"></label><label class="unread-filter"><input id="only-unread" type="checkbox"> Unread only</label></div><div id="issue-feed"></div><div class="issue-pagination"><button id="latest-issues" class="secondary-button" type="button" hidden>Latest updates</button><button id="older-issues" class="secondary-button" type="button" hidden>Older updates</button></div></div>
+      </section>
+      <section class="home-quick" id="home-quick" aria-labelledby="quick-title" hidden><h2 id="quick-title">Quick access</h2><div class="quick-grid"><a href="#batches"><strong>Batch details</strong><span>Find a batch by name or ID</span></a><a href="#forms"><strong>Find a form</strong><span>Choose the right request form</span></a><a href="#escalations"><strong>Find a contact</strong><span>Category and team references</span></a><a href="#all"><strong>Help guides</strong><span>Browse support resources</span></a></div></section>
+      <section id="users-view" aria-labelledby="users-title" hidden>
+        <div class="intro"><div><div class="eyebrow">ADMINISTRATION</div><h1 id="users-title">Manage workspace</h1><p>Create agent access links and manage workspace accounts.</p></div></div>
+        <p id="users-denied">Sign in as an administrator to manage user access.</p>
+        <div id="users-controls" hidden>        <form id="publish-issue" class="search-panel" hidden>
           <h2>Publish an issue</h2><p class="muted small">Publishing makes this update available to every user in this workspace and adds it to their unread notifications.</p>
           <fieldset id="issue-fields"><label for="issue-title">Issue title</label><input id="issue-title" name="title" maxlength="160" required autocomplete="off" placeholder="A short, clear description of the issue">
           <label for="issue-body">Details for the team</label><textarea id="issue-body" name="body" maxlength="10000" rows="5" required placeholder="Explain the issue and what agents should know."></textarea>
           <label for="issue-source">Source link <span class="muted">(optional)</span></label><input id="issue-source" name="source" type="url" maxlength="2048" placeholder="https://…">
           <button id="publish-button" class="publish-button" type="submit">Publish &amp; notify everyone</button></fieldset>
           <p id="publish-status" role="status" aria-live="polite"></p>
-        </form>
-        <div id="issue-feed-section" hidden><div class="results-header"><h2>Published updates</h2><button id="refresh-issues" class="secondary-button" type="button">Refresh</button></div><div class="issue-filters"><label for="issue-search">Search updates<input id="issue-search" type="search" maxlength="200" placeholder="Search issue titles and details…"></label><label class="unread-filter"><input id="only-unread" type="checkbox"> Unread only</label></div><div id="issue-feed"></div><div class="issue-pagination"><button id="latest-issues" class="secondary-button" type="button" hidden>Latest updates</button><button id="older-issues" class="secondary-button" type="button" hidden>Older updates</button></div></div>
-      </section>
-      <section id="users-view" aria-labelledby="users-title" hidden>
-        <div class="intro"><div><div class="eyebrow">ADMINISTRATION</div><h1 id="users-title">User access</h1><p>Create agent access links and manage workspace accounts.</p></div></div>
-        <p id="users-denied">Sign in as an administrator to manage user access.</p>
-        <div id="users-controls" hidden><form id="add-agent" class="search-panel"><h2>Add an agent</h2><label for="agent-name">Display name</label><input id="agent-name" maxlength="100" required autocomplete="off"><button id="add-agent-button" class="publish-button" type="submit">Create access link</button></form>
+        </form><form id="add-agent" class="search-panel"><h2>Add an agent</h2><label for="agent-name">Display name</label><input id="agent-name" maxlength="100" required autocomplete="off"><button id="add-agent-button" class="publish-button" type="submit">Create access link</button></form>
         <p id="users-status" role="status" aria-live="polite"></p><div id="agent-link-panel" class="search-panel" hidden><label for="agent-link">Private single-use access link</label><input id="agent-link" readonly><p class="muted small">Expires after 24 hours. Share it directly with the intended agent. No email is sent automatically.</p><button id="hide-agent-link" class="secondary-button" type="button">Hide link</button></div>
         <div class="results-header"><h2>Workspace accounts</h2><button id="refresh-users" class="secondary-button" type="button">Refresh</button></div><div id="users-list"></div></div>
       </section>
       <div id="directory-view">
+      <div class="resource-links" aria-label="Support resources"><a href="#all">All resources</a><a href="#forms">Forms</a><a href="#escalations">Escalation contacts</a></div>
+      <p class="muted small">Approved SOPs and replies are awaiting content review. Verified forms and contact references are available below.</p>
       <div class="intro"><div><div class="eyebrow">YOUR SUPPORT REFERENCE</div><h1 id="page-title">Find the right next step.</h1><p id="page-description">Look up a form or find an escalation contact, all in one place.</p></div><div class="read-only"><span aria-hidden="true">◈</span> Read-only directory</div></div>
       <section class="search-panel" aria-label="Directory search">
         <label for="search">What do you need help with?</label>

@@ -71,9 +71,6 @@ def load_snapshot(folder, now=None, minimum_groups=10):
                 str(groups[gid].get('pageSlug') or groups[gid].get('name') or gid)
                 for gid in record.get('groups', []) if gid in groups
             })
-            path = next((value.rstrip('/') for value in normalized['catalogCategories'] if value.startswith('/') and re.fullmatch(r'/[a-z0-9/-]+', value)), None)
-            slug = normalized.get('slug')
-            normalized['batchPageUrl'] = f'https://www.pw.live{path}/batches/{slug}' if path and isinstance(slug, str) and re.fullmatch(r'[a-z0-9-]+', slug) else None
             active[bid] = normalized
     if not active:
         raise ValueError('No active batches; refusing empty publication')

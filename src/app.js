@@ -132,17 +132,19 @@ function render() {
 }
 
 function navigate() {
-  selectedView = ['forms', 'escalations', 'updates', 'users', 'batches'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'all';
+  const route = location.hash.slice(1);
+  selectedView = ['all', 'forms', 'escalations', 'updates', 'users', 'batches'].includes(route) ? route : 'updates';
+  $('#home-quick').hidden = selectedView !== 'updates';
   $('#directory-view').hidden = ['updates','users','batches'].includes(selectedView);
   $('#batches-view').hidden = selectedView !== 'batches';
   $('#updates-view').hidden = selectedView !== 'updates';
   $('#users-view').hidden = selectedView !== 'users';
-  const config = {all: ['Find support', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.'],
+  const config = {all: ['Help guides', 'Help guides', 'Find verified forms and escalation references.'],
     forms: ['Forms directory', 'The right form. The right action.', 'Find the source instructions and see who needs to fill the form.'],
     escalations: ['Escalation contacts', 'Find the right contact.', 'Look up category, product and e-commerce contact mappings.'],
-    updates: ['Issues & updates', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.'],
+    updates: ['Home', 'Help guides', 'Find verified forms and escalation references.'],
     users: ['User access', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.'],
-    batches: ['Batch lookup', 'Search the public catalog.', 'Find a batch and check its listed details.']}[selectedView];
+    batches: ['Batch details', 'Search the public catalog.', 'Find a batch and check its listed details.']}[selectedView];
   ['#breadcrumb', '#page-title', '#page-description'].forEach((id, i) => $(id).textContent = config[i]);
   document.querySelectorAll('[data-view]').forEach(a => { if (a.dataset.view === selectedView) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   if (selectedView === 'batches') { loadBatches(); return; }
@@ -177,8 +179,9 @@ async function loadBatches() {
     if (response.status === 401) { $('#batch-status').textContent = 'Sign in with your PW account to view batches.'; return; }
     if (!response.ok) throw new Error('Unavailable');
     const data = await response.json();
+    if (request !== batchRequest) return;
     if (!Array.isArray(data.items) || !Number.isInteger(data.total)) throw new Error('Invalid response');
-    $('#batch-status').textContent = data.total ? `${data.total.toLocaleString()} active public-catalog batches` : 'No synced batches are available yet. Run a successful catalog sync, then refresh.';
+    $('#batch-status').textContent = data.total ? `${data.total.toLocaleString()} active public-catalog batches` : $('#batch-search').value.trim() ? 'No matching batches. Try another name or ID.' : 'No synced batches are available yet. The catalog will appear after a successful sync.';
     $('#batch-page').textContent = data.total ? `Showing ${batchOffset + 1}–${Math.min(batchOffset + data.items.length, data.total)} of ${data.total}` : '';
     $('#batch-prev').hidden = batchOffset === 0;
     $('#batch-next').hidden = batchOffset + batchPageSize >= data.total;
@@ -193,7 +196,7 @@ async function loadBatches() {
       article.append(node('p', 'muted small', `Start: ${batch.startDate || 'not listed'} · End: ${batch.endDate || 'not listed'} · Testing batch: ${batch.isTestingBatch === 'true' ? 'Yes' : batch.isTestingBatch === 'false' ? 'No' : 'Not listed'}`));
       const categories = Array.isArray(batch.categories) ? batch.categories : [];
       if (categories.length) article.append(node('p', 'muted small', `Catalog: ${categories.join(', ')}`));
-      if (batch.sourceUrl) article.append(external('Check PW public source ↗', batch.sourceUrl));
+      if (batch.sourceUrl) article.append(external('View source record ↗', batch.sourceUrl));
       if (batch.sourceObservedAt) article.append(node('p', 'muted small', `Catalog snapshot ${observed(batch.sourceObservedAt)}`));
       return article;
     });
@@ -207,6 +210,7 @@ async function loadCatalogStatus(request) {
     const response = await fetch('/api/catalog/status', {cache: 'no-store'});
     if (request !== batchRequest || !response.ok) return;
     const status = await response.json();
+    if (request !== batchRequest) return;
     const last = status.lastSuccess;
     const latest = status.latestAttempt;
     if (!last) {
@@ -244,6 +248,12 @@ try {
 navigate();
 }
 window.addEventListener('sst:session',()=>{
+  batchRequest += 1;
+  $('#batch-results').replaceChildren();
+  $('#batch-status').textContent = '';
+  $('#catalog-sync-status').textContent = '';
+  $('#batch-prev').hidden = $('#batch-next').hidden = true;
+  $('#batch-page').textContent = '';
   if(sessionUser){loadDirectory();return;}
   directoryGeneration+=1;directory={forms:[],escalations:[]};state='sign_in_required';
   if(elements.dialog.open)elements.dialog.close();

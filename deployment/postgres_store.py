@@ -243,20 +243,20 @@ class PostgresStore:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError('Invalid batch page size')
         terms=[term.casefold() for term in query.split()]
-        predicates=[];params=[]
+        predicates=["last_seen_run=(SELECT id FROM sst_connect.catalog_sync_runs WHERE status='success' ORDER BY finished_at DESC LIMIT 1)"];params=[]
         for term in terms:
             predicates.append("strpos(lower(payload::text),%s)>0")
             params.append(term)
         where=' AND '.join(predicates) if predicates else 'TRUE'
         with self.connection() as db:
             total=db.execute(f'SELECT count(*) AS count FROM sst_connect.catalog_batches WHERE {where}',params).fetchone()['count']
-            rows=db.execute(f'''SELECT batch_id AS "batchId",name,status,payload->'exam' AS exam,
+            rows=db.execute(f'''SELECT batch_id AS "batchId",name,payload->>'status' AS status,payload->'exam' AS exam,
                 payload->>'primaryExam' AS "primaryExam",payload->>'class' AS class,
                 payload->>'language' AS language,payload->>'mode' AS mode,
                 payload->'fee' AS fee,payload->>'startDate' AS "startDate",
                 payload->>'endDate' AS "endDate",payload->>'registrationEndDate' AS "registrationEndDate",
                 payload->>'isTestingBatch' AS "isTestingBatch",payload->'catalogCategories' AS categories,
-                payload->>'batchPageUrl' AS "sourceUrl",payload->>'sourceObservedAt' AS "sourceObservedAt"
+                payload->>'sourceUrl' AS "sourceUrl",payload->>'sourceObservedAt' AS "sourceObservedAt"
                 FROM sst_connect.catalog_batches WHERE {where} ORDER BY lower(name),batch_id LIMIT %s OFFSET %s''',
                 [*params,limit,offset]).fetchall()
         return {'items':rows,'total':total,'offset':offset,'limit':limit}

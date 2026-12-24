@@ -31,6 +31,7 @@ async function prepareGoogleSignIn() {
   const version = ++signInGeneration;
   if (user) return;
   const status = $('#signin-status'), button = $('#google-signin-button');
+  $('#login-layout').hidden = false;
   $('#signin-panel').hidden = false;
   $('#retry-signin').hidden = true;
   button.replaceChildren();
@@ -98,6 +99,9 @@ async function api(path, payload) {
 
 function setUser(next) {
   user = next;
+  document.body.classList.remove('session-loading');
+  $('#workspace-shell').hidden = !user;
+  $('#login-layout').hidden = Boolean(user);
   signInGeneration += 1;
   $('#signin-panel').hidden = Boolean(user);
   if (user) $('#google-signin-button').replaceChildren();
