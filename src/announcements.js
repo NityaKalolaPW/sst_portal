@@ -291,10 +291,19 @@ window.addEventListener('focus', refresh);
 setInterval(() => { if (!document.hidden) refresh(); }, 10000);
 
 const access = location.hash.startsWith('#access=') ? location.hash.slice(8) : null;
+const completingLogin = new URLSearchParams(location.search).get('login') === 'complete';
 if (access !== null) history.replaceState(null, '', '/#updates');
 try {
-  const session = access !== null ? await api('/api/access', {token: access}) : await api('/api/session');
+  let session = access !== null ? await api('/api/access', {token: access}) : await api('/api/session');
+  if (completingLogin && access === null) {
+    for (let attempt = 0; !session.user && attempt < 4; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      session = await api('/api/session');
+    }
+    history.replaceState(null, '', '/#updates');
+  }
   setUser(session.user);
+  if (completingLogin && !session.user) $('#signin-status').textContent = 'Sign-in could not be completed. Please retry.';
   await refresh();
 } catch (error) {
   setUser(null);

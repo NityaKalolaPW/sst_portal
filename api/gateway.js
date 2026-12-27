@@ -61,7 +61,7 @@ function createHandler({config = process.env, fetcher = fetch} = {}) {
       if (upstream.status >= 300 && upstream.status < 400) {
         const location = upstream.headers.get('location');
         const allowedAuthReturn = upstream.status === 303 && req.method === 'POST' && target.pathname === '/api/auth/google/complete'
-          && (location === '/#updates' || location === '/?error=DomainNotAllowed' || location === '/?error=SignInFailed');
+          && (location === '/#updates' || location === '/?login=complete#updates' || location === '/?error=DomainNotAllowed' || location === '/?error=SignInFailed');
         if (!allowedAuthReturn) return reply(502, 'Unexpected API redirect');
       }
       res.statusCode = upstream.status;

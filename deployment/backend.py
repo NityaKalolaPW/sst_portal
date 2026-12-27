@@ -94,7 +94,7 @@ class Api:
                 # headers, which can make browsers reject the session cookie.
                 headers.append(('Set-Cookie',f'__Host-sst_session={session}; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=43200'))
                 if path.endswith('/complete'):
-                    headers.append(('Location','/#updates'))
+                    headers.append(('Location','/?login=complete#updates'))
                     return finish(303,{'ok':True})
                 return finish(200,{'user':self.store.user(session)})
             if path=='/api/session' and method=='GET':

@@ -183,7 +183,7 @@ class GoogleTransportTests(unittest.TestCase):
             {'credential':'synthetic-credential-token'}, self.begin())
         self.assertEqual(status, 303)
         self.assertEqual(result, {'ok':True})
-        self.assertIn(('Location','/#updates'), headers)
+        self.assertIn(('Location','/?login=complete#updates'), headers)
         self.assertTrue(any(name=='Set-Cookie' and value.startswith('__Host-sst_session=') for name,value in headers))
 
     def test_top_level_denial_clears_challenge_without_creating_session(self):
