@@ -5,7 +5,8 @@ const vm = require('node:vm');
 
 (async () => {
   const elements = new Map(), timers = new Map(), requests = [];
-  let configuration, button, submittedForm, timerId = 0;
+  let configuration, button, submittedForm, timerId = 0, sessionUser = null;
+  const windowListeners = {};
   const element = tag => ({tag,hidden:false, textContent:'', value:'', checked:false, children:[],
     classList:{add(){},remove(){}}, append(child){this.children.push(child);}, replaceChildren(){this.children=[];}, submit(){submittedForm=this;},
     addEventListener(){}, setAttribute(){}, getBoundingClientRect(){return {width:300};}});
@@ -15,14 +16,14 @@ const vm = require('node:vm');
   }, createElement:element, addEventListener(){}, body:element()};
   const context = {document, console, URLSearchParams, URL,
     CustomEvent:class {}, location:{hash:'',search:''}, history:{replaceState(){}},
-    window:{dispatchEvent(){},addEventListener(){},google:{accounts:{id:{
+    window:{dispatchEvent(){},addEventListener(name,handler){windowListeners[name]=handler;},google:{accounts:{id:{
       initialize(value){configuration=value;},renderButton(target,value){button=value;}
     }}}},
     setTimeout(callback,delay){const id=++timerId;timers.set(id,{callback,delay});return id;},
     clearTimeout(id){timers.delete(id);},setInterval(){},
     fetch:async(path,options)=>{
       requests.push({path,options});
-      const data = path==='/api/auth/config' ? {googleEnabled:true,googleClientId:'synthetic.apps.googleusercontent.com'} :
+      const data = path==='/api/session' ? {user:sessionUser} : path==='/api/auth/config' ? {googleEnabled:true,googleClientId:'synthetic.apps.googleusercontent.com'} :
         path==='/api/auth/google/start' ? {nonce:'synthetic-browser-nonce-1234567890'} :
         {items:[],unreadCount:0,nextBefore:null};
       return {ok:true,headers:{get:name=>name==='content-type'?'application/json; charset=utf-8':null},json:async()=>data};
@@ -48,5 +49,9 @@ const vm = require('node:vm');
   assert.equal(requests.length,requestsBeforeCallback);
   assert.match(document.querySelector('#signin-status').textContent,/Finishing Google sign-in/);
   assert.equal(timers.size,0);
+  sessionUser={id:1,name:'Synthetic Agent',role:'agent'};
+  await windowListeners.focus();
+  assert.equal(document.querySelector('#workspace-shell').hidden,false);
+  assert.equal(document.querySelector('#login-layout').hidden,true);
   console.log('Google button contract, click feedback and authenticated transition: passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

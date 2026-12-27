@@ -14,6 +14,7 @@ let googleLibrary;
 let signInGeneration = 0;
 let signInWatchdog;
 let signInExpiry;
+let sessionCheckInFlight = false;
 
 function loadGoogleLibrary() {
   if (window.google?.accounts?.id) return Promise.resolve();
@@ -286,8 +287,22 @@ $('#issue-search').addEventListener('input', () => { clearTimeout(searchTimer); 
 $('#only-unread').addEventListener('change', () => { cursor = null; lastFeed = ''; refresh(); });
 $('#older-issues').addEventListener('click', () => { if (!refreshing && nextBefore) { cursor = nextBefore; lastFeed = ''; refresh(); } });
 $('#latest-issues').addEventListener('click', () => { if (!refreshing) { cursor = null; lastFeed = ''; refresh(); } });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-window.addEventListener('focus', refresh);
+async function resumeWorkspace() {
+  if (user) { refresh(); return; }
+  if (sessionCheckInFlight) return;
+  const version = signInGeneration;
+  sessionCheckInFlight = true;
+  try {
+    const session = await api('/api/session');
+    if (session.user && !user && version === signInGeneration) {
+      setUser(session.user);
+      await refresh();
+    }
+  } catch { /* The sign-in screen remains available if the service is down. */ }
+  finally { sessionCheckInFlight = false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeWorkspace(); });
+window.addEventListener('focus', resumeWorkspace);
 setInterval(() => { if (!document.hidden) refresh(); }, 10000);
 
 const access = location.hash.startsWith('#access=') ? location.hash.slice(8) : null;
