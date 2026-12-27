@@ -29,6 +29,8 @@ selectors = set()
 for path in ROOT.glob('src/*.js'):
     selectors.update(re.findall(r'''\$\(['"]#([A-Za-z0-9_-]+)['"]\)''', path.read_text(encoding='utf-8')))
 assert not selectors - set(markup.ids), f'Missing HTML elements: {selectors - set(markup.ids)}'
+app_source = (ROOT / 'src/app.js').read_text(encoding='utf-8')
+assert 'if (sessionUser) await loadDirectory();' in app_source, 'Directory startup must wait for an authenticated session'
 print('HTML IDs and JavaScript selector wiring: passed')
 node = shutil.which('node')
 if not node:

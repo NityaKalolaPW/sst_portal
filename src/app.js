@@ -259,4 +259,5 @@ window.addEventListener('sst:session',()=>{
   if(elements.dialog.open)elements.dialog.close();
   $('#detail-content').replaceChildren();$('#observation').textContent='Source observation unavailable';render();
 });
-await loadDirectory();
+if (sessionUser) await loadDirectory();
+else { state = 'sign_in_required'; render(); }
