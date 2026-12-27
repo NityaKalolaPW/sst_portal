@@ -71,6 +71,15 @@ class DeploymentApiTests(unittest.TestCase):
         with patch.object(self.store,'catalog_batch_detail',return_value=None,create=True):
             self.assertEqual(self.request('/api/batches/detail?id='+batch_id,cookie=agent)[0],404)
 
+    def test_batch_alerts_are_only_available_to_authenticated_users(self):
+        self.assertEqual(self.request('/api/catalog/alerts')[0],401)
+        agent=self.login('Synthetic agent','agent')
+        with patch.object(self.store,'catalog_alerts',return_value={'items':[{'batchName':'Synthetic','kind':'changed','changes':[]}],'nextOffset':None},create=True) as get_alerts:
+            status,_,body=self.request('/api/catalog/alerts?offset=20',cookie=agent)
+        self.assertEqual(status,200)
+        self.assertEqual(body['items'][0]['batchName'],'Synthetic')
+        get_alerts.assert_called_once_with(20)
+
     def test_broadcast_read_state_and_retry_through_wsgi(self):
         admin=self.login('Synthetic admin','admin')
         one=self.login('Synthetic one','agent')

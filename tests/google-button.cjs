@@ -8,7 +8,7 @@ const vm = require('node:vm');
   let configuration, button, submittedForm, timerId = 0, sessionUser = null;
   const windowListeners = {};
   const element = tag => ({tag,hidden:false, textContent:'', value:'', checked:false, children:[],
-    classList:{add(){},remove(){}}, append(child){this.children.push(child);}, replaceChildren(){this.children=[];}, submit(){submittedForm=this;},
+    classList:{add(){},remove(){}}, append(...children){this.children.push(...children);}, replaceChildren(...children){this.children=children;}, submit(){submittedForm=this;},
     addEventListener(){}, setAttribute(){}, getBoundingClientRect(){return {width:300};}});
   const document = {hidden:false, querySelector(selector) {
     if (!elements.has(selector)) elements.set(selector,element());
@@ -23,7 +23,8 @@ const vm = require('node:vm');
     clearTimeout(id){timers.delete(id);},setInterval(){},
     fetch:async(path,options)=>{
       requests.push({path,options});
-      const data = path==='/api/session' ? {user:sessionUser} : path==='/api/auth/config' ? {googleEnabled:true,googleClientId:'synthetic.apps.googleusercontent.com'} :
+      const data = path.startsWith('/api/catalog/alerts') ? {items:[{kind:'changed',batchId:'a'.repeat(24),batchName:'Synthetic batch',createdAt:'2026-12-27T12:00:00Z',changes:[{field:'fee.total',before:{value:100},after:{value:120}}]}],nextOffset:null} :
+        path==='/api/session' ? {user:sessionUser} : path==='/api/auth/config' ? {googleEnabled:true,googleClientId:'synthetic.apps.googleusercontent.com'} :
         path==='/api/auth/google/start' ? {nonce:'synthetic-browser-nonce-1234567890'} :
         {items:[],unreadCount:0,nextBefore:null};
       return {ok:true,headers:{get:name=>name==='content-type'?'application/json; charset=utf-8':null},json:async()=>data};
@@ -57,5 +58,10 @@ const vm = require('node:vm');
   await recovery;
   assert.equal(document.querySelector('#workspace-shell').hidden,false);
   assert.equal(document.querySelector('#login-layout').hidden,true);
+  const alertCard=document.querySelector('#batch-alerts-list').children[0];
+  assert.match(alertCard.children[0].textContent,/Synthetic batch/);
+  const change=alertCard.children.find(child=>child.tag==='details').children[1];
+  assert.match(change.children[1].textContent,/Previous: 100/);
+  assert.match(change.children[2].textContent,/Current: 120/);
   console.log('Google button contract, click feedback and authenticated transition: passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

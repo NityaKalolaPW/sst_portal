@@ -19,3 +19,5 @@ aside{position:sticky;z-index:5;top:0;height:auto;min-height:66px;background:#ff
 .portal-logo{display:block;padding:0;width:100%;max-width:208px;height:58px;overflow:hidden;border-radius:8px;background:#ddd}.portal-logo img{display:block;width:100%;height:100%;object-fit:cover;object-position:center}.login-brand.portal-logo{max-width:270px;height:76px;margin-left:auto;margin-right:auto}
 
 .batch-plan-details{margin-top:14px;border-top:1px solid #e2e8f0;padding-top:12px}.batch-plan-details summary{cursor:pointer;color:#3159cd;font-weight:600}.batch-plan{margin-top:12px;padding:12px;border:1px solid #e2e8f0;border-radius:8px}.batch-plan h3{margin:0 0 8px}.batch-plan-field{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+
+.batch-alert{padding:14px 0;border-top:1px solid #e2e8f0}.batch-alert h3{margin:0;font-size:15px}.batch-alert summary{cursor:pointer;color:#3159cd;font-weight:600}.batch-alert-change{margin:10px 0;padding:10px;border-radius:8px;background:#f5f7fb}.batch-alert-value{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0;font-size:12px}

@@ -283,6 +283,20 @@ class PostgresStore:
                 last_seen_run=(SELECT id FROM sst_connect.catalog_sync_runs WHERE status='success'
                 ORDER BY finished_at DESC LIMIT 1)''', (batch_id,)).fetchone()
 
+    def catalog_alerts(self, offset=0, limit=20):
+        if type(offset) is not int or not 0 <= offset <= 1000000 or type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError('Invalid alert page')
+        with self.connection() as db:
+            rows=db.execute('''SELECT a.batch_id AS "batchId",a.batch_name AS "batchName",
+                a.kind,a.changes,a.created_at AS "createdAt"
+                FROM sst_connect.catalog_change_alerts a
+                JOIN sst_connect.catalog_sync_runs r ON r.id=a.run_id AND r.status='success'
+                ORDER BY a.created_at DESC,a.batch_id LIMIT %s OFFSET %s''', (limit+1,offset)).fetchall()
+        items=rows[:limit]
+        for row in items:
+            row['createdAt']=row['createdAt'].isoformat()
+        return {'items':items,'nextOffset':offset+limit if len(rows)>limit else None}
+
     def catalog_status(self):
         with self.connection() as db:
             latest=db.execute('''SELECT status,started_at,finished_at,error_code,summary

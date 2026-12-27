@@ -50,6 +50,13 @@
         <div id="access-message" class="directory-note"><p>Sign in above with your PW Google account. If your administrator provided a private access link, you can also use that link.</p></div>
         <div id="issue-live" class="update-status" role="status" aria-live="polite"></div>
 
+        <section id="batch-alerts-section" class="search-panel" aria-labelledby="batch-alerts-title" hidden>
+          <div class="results-header"><h2 id="batch-alerts-title">Batch change alerts</h2><button id="batch-alerts-refresh" class="secondary-button" type="button">Refresh</button></div>
+          <p class="muted small">Changes observed in successful public catalog syncs. Confirm prices and details with the source.</p>
+          <p id="batch-alerts-status" role="status" class="muted small"></p><div id="batch-alerts-list"></div>
+          <div class="issue-pagination"><button id="batch-alerts-previous" class="secondary-button" type="button" hidden>Previous</button><button id="batch-alerts-next" class="secondary-button" type="button" hidden>Next</button></div>
+        </section>
+
         <div id="issue-feed-section" hidden><div class="results-header"><h2>Published updates</h2><button id="refresh-issues" class="secondary-button" type="button">Refresh</button></div><div class="issue-filters"><label for="issue-search">Search updates<input id="issue-search" type="search" maxlength="200" placeholder="Search issue titles and details…"></label><label class="unread-filter"><input id="only-unread" type="checkbox"> Unread only</label></div><div id="issue-feed"></div><div class="issue-pagination"><button id="latest-issues" class="secondary-button" type="button" hidden>Latest updates</button><button id="older-issues" class="secondary-button" type="button" hidden>Older updates</button></div></div>
       </section>
       <section class="home-quick" id="home-quick" aria-labelledby="quick-title" hidden><h2 id="quick-title">Quick access</h2><div class="quick-grid"><a href="#batches"><strong>Batch details</strong><span>Find a batch by name or ID</span></a><a href="#forms"><strong>Find a form</strong><span>Choose the right request form</span></a><a href="#escalations"><strong>Find a contact</strong><span>Category and team references</span></a><a href="#all"><strong>Help guides</strong><span>Browse support resources</span></a></div></section>

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from src.catalog_sync import load_snapshot, check_baseline, payload_hash, validate_connection_target, expected_obsolete_listing, preserve_failed_plan, preserve_failed_snapshot
+from src.catalog_sync import load_snapshot, check_baseline, payload_hash, validate_connection_target, expected_obsolete_listing, preserve_failed_plan, preserve_failed_snapshot, batch_changes
 from src import public_catalog
 
 
@@ -93,6 +93,44 @@ class CatalogSyncTests(unittest.TestCase):
         self.assertEqual(payload_hash(prior),payload_hash(fresh))
         fresh['detailSnapshot']['data']['description']='Changed note'
         self.assertNotEqual(payload_hash(prior),payload_hash(fresh))
+
+    def test_alerts_capture_plan_price_notes_and_listing_changes(self):
+        before={'name':'Batch','sourceObservedAt':'yesterday','fee':{'total':100},
+            'planSnapshot':{'status':'ok','observedAt':'old','plans':[{'_id':'plan1','total':100,'descriptionPointers':['old note']}]}}
+        after=copy.deepcopy(before)
+        after['sourceObservedAt']='today'
+        after['fee']['total']=120
+        after['planSnapshot']['observedAt']='new'
+        after['planSnapshot']['plans'][0]['total']=120
+        after['planSnapshot']['plans'][0]['descriptionPointers']=['new note']
+        changes=batch_changes(before,after)
+        self.assertEqual({x['field'] for x in changes},{'fee.total','plans.plan1.total','plans.plan1.descriptionPointers'})
+        price=next(x for x in changes if x['field']=='plans.plan1.total')
+        self.assertEqual(price['before']['value'],100)
+        self.assertEqual(price['after']['value'],120)
+
+    def test_failed_or_first_observation_does_not_imply_a_plan_change(self):
+        before={'name':'Batch','planSnapshot':{'status':'ok','plans':[{'_id':'p','total':100}]}}
+        failed={'name':'Batch','planSnapshot':{'status':'unavailable'}}
+        retained,_=preserve_failed_plan(failed,before)
+        self.assertEqual(batch_changes(before,retained),[])
+        self.assertEqual(batch_changes({'name':'Batch'},before),[])
+        future={'name':'Batch','planSnapshot':{'status':'ok','plans':[{'_id':'p','total':125}]}}
+        self.assertEqual(batch_changes(retained,future)[0]['field'],'plans.p.total')
+
+    def test_alerts_ignore_observation_time_and_plan_order(self):
+        before={'name':'Batch','groups':['a','b'], 'planSnapshot':{'status':'ok','observedAt':'old',
+            'plans':[{'_id':'a','total':100},{'_id':'b','total':200}]}}
+        after=copy.deepcopy(before)
+        after['groups'].reverse()
+        after['planSnapshot']['plans'].reverse()
+        after['planSnapshot']['observedAt']='new'
+        self.assertEqual(batch_changes(before,after),[])
+
+    def test_long_alert_values_are_labelled_truncated(self):
+        changes=batch_changes({'name':'Batch','description':'old'}, {'name':'Batch','description':'x'*3000})
+        self.assertTrue(changes[0]['after']['truncated'])
+        self.assertLessEqual(len(changes[0]['after']['value']),2000)
 
     def test_incomplete_pages_or_duplicate_pages_rejected(self):
         group = self.data['groups.json']['b'*24]

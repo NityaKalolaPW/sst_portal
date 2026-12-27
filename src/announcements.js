@@ -15,6 +15,8 @@ let signInGeneration = 0;
 let signInWatchdog;
 let signInExpiry;
 let sessionCheckInFlight = false;
+let batchAlertOffset = 0;
+let batchAlertRequest = 0;
 
 function loadGoogleLibrary() {
   if (window.google?.accounts?.id) return Promise.resolve();
@@ -170,9 +172,64 @@ function setUser(next) {
   $('#unread-badge').hidden = true;
   $('#notification-link').setAttribute('aria-label', 'Notifications');
   $('#issue-feed').replaceChildren();
+  batchAlertRequest += 1;
+  batchAlertOffset = 0;
+  $('#batch-alerts-section').hidden = !user;
+  $('#batch-alerts-list').replaceChildren();
+  $('#batch-alerts-status').textContent = '';
   window.dispatchEvent(new CustomEvent('sst:session', {detail:user}));
+  if (user) refreshBatchAlerts();
   if (!user) prepareGoogleSignIn();
 }
+
+function alertValue(value) {
+  if (!value || value.value === null || value.value === undefined) return 'Not provided';
+  const content = typeof value.value === 'object' ? JSON.stringify(value.value, null, 2) : String(value.value);
+  return content + (value.truncated ? '… (truncated)' : '');
+}
+
+async function refreshBatchAlerts() {
+  if (!user) return;
+  const request=++batchAlertRequest, offset=batchAlertOffset;
+  try {
+    const data=await api(`/api/catalog/alerts?offset=${offset}`);
+    if (!user || request!==batchAlertRequest) return;
+    if (!Array.isArray(data.items)) throw new Error('Invalid response');
+    const list=$('#batch-alerts-list');
+    list.replaceChildren();
+    for (const alert of data.items) {
+      const card=element('article','batch-alert');
+      card.append(element('h3','',`${alert.kind === 'new' ? 'New batch' : 'Batch updated'}: ${alert.batchName}`));
+      const date=new Date(alert.createdAt);
+      const time=Number.isFinite(date.getTime()) ? date.toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'})+' IST' : 'Time unavailable';
+      card.append(element('p','muted small',`Batch ID: ${alert.batchId} · ${time}`));
+      const openBatch=element('button','secondary-button','View batch');
+      openBatch.type='button';
+      openBatch.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('sst:open-batch',{detail:alert.batchId})));
+      card.append(openBatch);
+      if (alert.kind === 'changed' && Array.isArray(alert.changes)) {
+        const changes=element('details','');
+        changes.append(element('summary','',`${alert.changes.length} change${alert.changes.length===1?'':'s'}`));
+        for (const change of alert.changes) {
+          const entry=element('div','batch-alert-change');
+          entry.append(element('strong','',change.field),element('p','batch-alert-value',`Previous: ${alertValue(change.before)}`),element('p','batch-alert-value',`Current: ${alertValue(change.after)}`));
+          changes.append(entry);
+        }
+        card.append(changes);
+      }
+      list.append(card);
+    }
+    $('#batch-alerts-status').textContent=data.items.length ? 'Recent public catalog observations' : 'No batch change alerts yet.';
+    $('#batch-alerts-previous').hidden=offset===0;
+    $('#batch-alerts-next').hidden=data.nextOffset===null || data.nextOffset===undefined;
+  } catch {
+    if (user && request===batchAlertRequest) $('#batch-alerts-status').textContent='Batch alerts are temporarily unavailable.';
+  }
+}
+$('#batch-alerts-refresh').addEventListener('click',refreshBatchAlerts);
+$('#batch-alerts-previous').addEventListener('click',()=>{batchAlertOffset=Math.max(0,batchAlertOffset-20);refreshBatchAlerts();});
+$('#batch-alerts-next').addEventListener('click',()=>{batchAlertOffset+=20;refreshBatchAlerts();});
+setInterval(()=>{if (!document.hidden && user && batchAlertOffset===0) refreshBatchAlerts();},60000);
 
 function renderFeed(data) {
   const signature = JSON.stringify(data.items);

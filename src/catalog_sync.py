@@ -111,6 +111,54 @@ def preserve_failed_plan(payload, previous):
     return preserve_failed_snapshot(payload, previous, 'planSnapshot', 'plans', list)
 
 
+IGNORED_CHANGE_FIELDS = {'sourceObservedAt', 'sourceUrl', 'observedAt', 'createdAt',
+                         'updatedAt', 'approvalStatus', 'commercialEffectiveFrom'}
+
+
+def comparable_snapshot(payload):
+    # Snapshot health and crawl timestamps are not changes to batch information.
+    result = {k:v for k,v in payload.items() if k not in IGNORED_CHANGE_FIELDS
+              and k not in ('planSnapshot', 'detailSnapshot')}
+    if isinstance(result.get('groups'), list):
+        result['groups'] = sorted(set(result['groups']))
+    return result
+
+
+def batch_changes(previous, current):
+    changes = []
+    def bounded(value):
+        text = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+        return {'value': value, 'truncated': False} if len(text) <= 2000 else {'value': text[:2000], 'truncated': True}
+    def walk(before, after, path):
+        if isinstance(before, dict) and isinstance(after, dict):
+            for key in sorted(set(before) | set(after)):
+                if key in IGNORED_CHANGE_FIELDS:
+                    continue
+                walk(before.get(key), after.get(key), f'{path}.{key}' if path else key)
+        elif before != after:
+            changes.append({'field':path, 'before':bounded(before), 'after':bounded(after)})
+    walk(comparable_snapshot(previous), comparable_snapshot(current), '')
+    for key, data_key in (('planSnapshot','plans'), ('detailSnapshot','data')):
+        old, new = previous.get(key), current.get(key)
+        # Never infer removals from a failed request or from a newly introduced data source.
+        if not isinstance(old, dict) or not isinstance(new, dict) or new.get('status') != 'ok' or old.get('status') not in ('ok','stale'):
+            continue
+        if data_key not in old or data_key not in new:
+            continue
+        if key == 'planSnapshot':
+            def keyed(plans):
+                if not isinstance(plans, list): return None
+                keys = [p.get('_id') or p.get('planId') for p in plans if isinstance(p, dict)]
+                return {k:v for k,v in zip(keys,plans)} if len(keys) == len(plans) and all(isinstance(k,str) and k for k in keys) and len(set(keys)) == len(keys) else None
+            left, right = keyed(old[data_key]), keyed(new[data_key])
+            walk(left if left is not None else old[data_key], right if right is not None else new[data_key], 'plans')
+            walk(old.get('comparisonTable'), new.get('comparisonTable'), 'planComparison')
+            walk(old.get('tableType'), new.get('tableType'), 'planTableType')
+        else:
+            walk(old[data_key], new[data_key], 'details')
+    return changes
+
+
 def validate_connection_target(user, host):
     direct = host == 'db.' + PROJECT + '.supabase.co' and user == 'sst_connect_runtime'
     pooled = host.endswith('.pooler.supabase.com') and user == 'sst_connect_runtime.' + PROJECT
@@ -154,6 +202,7 @@ class CatalogStore:
             changes = {'added': 0, 'changed': 0, 'unchanged': 0}
             old = {row[0]:(row[1],row[2]) for row in self.db.execute('SELECT batch_id,content_hash,payload FROM sst_connect.catalog_batches').fetchall()}
             rows = []
+            alerts = []
             stale_plans = 0
             stale_details = 0
             for bid, payload in batches.items():
@@ -162,6 +211,12 @@ class CatalogStore:
                 stale_plans += int(stale)
                 payload, stale = preserve_failed_snapshot(payload, previous_payload, 'detailSnapshot', 'data', dict)
                 stale_details += int(stale)
+                if bid not in old:
+                    alerts.append((run_id,bid,payload['name'],'new',Jsonb([])))
+                else:
+                    differences = batch_changes(previous_payload, payload)
+                    if differences:
+                        alerts.append((run_id,bid,payload['name'],'changed',Jsonb(differences)))
                 digest = payload_hash(payload)
                 changes['added' if bid not in old else 'unchanged' if old[bid][0] == digest else 'changed'] += 1
                 rows.append((bid, payload['name'], Jsonb(payload), digest, payload['sourceObservedAt'], run_id))
@@ -173,7 +228,11 @@ class CatalogStore:
                     content_hash=excluded.content_hash,source_observed_at=excluded.source_observed_at,
                     last_seen_run=excluded.last_seen_run,last_seen_at=now(),
                     changed_at=CASE WHEN catalog_batches.content_hash<>excluded.content_hash THEN now() ELSE catalog_batches.changed_at END''', rows)
+                if alerts:
+                    cursor.executemany('''INSERT INTO sst_connect.catalog_change_alerts
+                        (run_id,batch_id,batch_name,kind,changes) VALUES(%s,%s,%s,%s,%s)
+                        ON CONFLICT (run_id,batch_id) DO NOTHING''', alerts)
             summary = {**summary, **changes, 'planSnapshotsStale': stale_plans,
-                       'detailSnapshotsStale': stale_details, 'notSeenThisRunPreserved': len(set(old) - set(batches))}
+                       'detailSnapshotsStale': stale_details, 'alerts':len(alerts), 'notSeenThisRunPreserved': len(set(old) - set(batches))}
             self.db.execute("UPDATE sst_connect.catalog_sync_runs SET status='success',finished_at=now(),summary=%s WHERE id=%s AND status='running'", (Jsonb(summary), run_id))
         return summary

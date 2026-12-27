@@ -289,6 +289,13 @@ async function loadCatalogStatus(request) {
   }
 }
 $('#batch-search-button').addEventListener('click', () => { batchOffset = 0; loadBatches(); });
+window.addEventListener('sst:open-batch', event => {
+  if (!sessionUser || typeof event.detail !== 'string' || !/^[0-9a-f]{24}$/.test(event.detail)) return;
+  $('#batch-search').value = event.detail;
+  batchOffset = 0;
+  if (location.hash === '#batches') loadBatches();
+  else location.hash = '#batches';
+});
 $('#batch-search').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); batchOffset = 0; loadBatches(); } });
 $('#batch-prev').addEventListener('click', () => { batchOffset = Math.max(0, batchOffset - batchPageSize); loadBatches(); });
 $('#batch-next').addEventListener('click', () => { batchOffset += batchPageSize; loadBatches(); });
