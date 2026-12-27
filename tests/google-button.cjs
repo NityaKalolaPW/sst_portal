@@ -25,7 +25,7 @@ const vm = require('node:vm');
       const data = path==='/api/auth/config' ? {googleEnabled:true,googleClientId:'synthetic.apps.googleusercontent.com'} :
         path==='/api/auth/google/start' ? {nonce:'synthetic-browser-nonce-1234567890'} :
         {items:[],unreadCount:0,nextBefore:null};
-      return {ok:true,json:async()=>data};
+      return {ok:true,headers:{get:name=>name==='content-type'?'application/json; charset=utf-8':null},json:async()=>data};
     }};
   const source=fs.readFileSync('src/announcements.js','utf8').replace('export {user as sessionUser};','');
   await vm.runInNewContext(`(async()=>{${source}\nawait prepareGoogleSignIn();})()`,context);

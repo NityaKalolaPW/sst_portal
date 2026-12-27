@@ -128,7 +128,14 @@ async function api(path, payload) {
   const options = {cache: 'no-store', credentials: 'same-origin'};
   if (payload !== undefined) Object.assign(options, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-SST-Request': '1'}, body: JSON.stringify(payload)});
   const response = await fetch(path, options);
-  const data = await response.json();
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.toLowerCase().includes('application/json')) {
+    throw new Error(response.ok ? 'The workspace API returned an invalid response. Please retry.'
+      : `The workspace service is temporarily unavailable (HTTP ${response.status}). Please retry.`);
+  }
+  let data;
+  try { data = await response.json(); }
+  catch { throw new Error('The workspace API returned an invalid response. Please retry.'); }
   if (!response.ok) {
     const error = new Error(data.error || 'The request could not be completed. Please retry.');
     error.status = response.status;

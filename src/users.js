@@ -1,7 +1,7 @@
 import {sessionUser} from '/announcements.js';
 const $=selector=>document.querySelector(selector);
 function element(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;}
-async function api(path,payload){const options={cache:'no-store',credentials:'same-origin'};if(payload!==undefined)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json','X-SST-Request':'1'},body:JSON.stringify(payload)});const response=await fetch(path,options);const data=await response.json();if(!response.ok)throw new Error(data.error||'Request could not be completed');return data;}
+async function api(path,payload){const options={cache:'no-store',credentials:'same-origin'};if(payload!==undefined)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json','X-SST-Request':'1'},body:JSON.stringify(payload)});const response=await fetch(path,options);const contentType=response.headers.get('content-type')||'';if(!contentType.toLowerCase().includes('application/json'))throw new Error(response.ok?'Workspace API returned an invalid response. Please retry.':`Workspace service is temporarily unavailable (HTTP ${response.status}). Please retry.`);let data;try{data=await response.json();}catch{throw new Error('Workspace API returned an invalid response. Please retry.');}if(!response.ok)throw new Error(data.error||'Request could not be completed');return data;}
 function showLink(url){$('#agent-link').value=url;$('#agent-link-panel').hidden=false;$('#agent-link').focus();$('#agent-link').select();}
 async function refresh(){
  if(sessionUser?.role!=='admin')return;
