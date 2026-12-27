@@ -46,6 +46,17 @@ def main():
         public_catalog.collect()
         stage = 'snapshot_validation'
         batches, summary = load_snapshot(folder)
+        stage = 'plan_collection'
+        plan_results = public_catalog.collect_plan_snapshots(list(batches))
+        stage = 'detail_collection'
+        detail_results = public_catalog.collect_detail_snapshots(list(batches))
+        for bid, batch in batches.items():
+            batch['planSnapshot'] = plan_results[bid]
+            batch['detailSnapshot'] = detail_results[bid]
+        summary['planSnapshotsAvailable'] = sum(p['status'] == 'ok' for p in plan_results.values())
+        summary['planSnapshotsUnavailable'] = len(plan_results) - summary['planSnapshotsAvailable']
+        summary['detailSnapshotsAvailable'] = sum(p['status'] == 'ok' for p in detail_results.values())
+        summary['detailSnapshotsUnavailable'] = len(detail_results) - summary['detailSnapshotsAvailable']
         if store:
             stage = 'database_publication'
             summary = store.publish(run_id, batches, summary)
@@ -79,6 +90,8 @@ def main():
             'public_catalog_discovery': 'public_catalog_discovery_failed',
             'public_catalog_collection': 'public_catalog_collection_failed',
             'snapshot_validation': 'snapshot_validation_failed',
+            'plan_collection': 'plan_collection_failed',
+            'detail_collection': 'detail_collection_failed',
             'database_publication': 'database_publication_failed',
         }.get(stage, type(error).__name__)
         if store and started:

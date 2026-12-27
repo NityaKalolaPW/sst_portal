@@ -123,6 +123,13 @@ class Api:
             if path=='/api/batches' and method=='GET':
                 query=parse_qs(env.get('QUERY_STRING',''))
                 return finish(200,self.store.catalog_batches(query.get('q',[''])[0],int(query.get('offset',['0'])[0])))
+            if path=='/api/batches/detail' and method=='GET':
+                query=parse_qs(env.get('QUERY_STRING',''))
+                batch=self.store.catalog_batch_detail(query.get('id',[''])[0])
+                if not batch:
+                    return finish(404,{'error':'Batch not found in the latest catalog snapshot'})
+                batch['changedAt']=batch['changedAt'].isoformat() if batch.get('changedAt') else None
+                return finish(200,batch)
             if path=='/api/catalog/status' and method=='GET':
                 return finish(200,self.store.catalog_status())
             if path=='/api/issues' and method=='GET':

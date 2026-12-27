@@ -87,9 +87,28 @@ def check_baseline(summary, previous):
 
 def payload_hash(payload):
     content = {k: v for k, v in payload.items() if k not in ('sourceObservedAt', 'sourceUrl')}
+    if isinstance(content.get('planSnapshot'), dict):
+        content['planSnapshot'] = {k:v for k,v in content['planSnapshot'].items() if k != 'observedAt'}
+    if isinstance(content.get('detailSnapshot'), dict):
+        detail = {k:v for k,v in content['detailSnapshot'].items() if k != 'observedAt'}
+        if isinstance(detail.get('data'), dict):
+            detail['data'] = {k:v for k,v in detail['data'].items() if k not in ('sourceObservedAt','sourceUrl')}
+        content['detailSnapshot'] = detail
     if 'groups' in content:
         content['groups'] = sorted(set(content['groups']))
     return sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def preserve_failed_snapshot(payload, previous, key, data_key, data_type):
+    current = payload.get(key)
+    prior = previous.get(key) if isinstance(previous, dict) else None
+    if isinstance(current, dict) and current.get('status') == 'unavailable' and isinstance(prior, dict) and isinstance(prior.get(data_key), data_type):
+        return {**payload, key: {**prior, 'status':'stale'}}, True
+    return payload, False
+
+
+def preserve_failed_plan(payload, previous):
+    return preserve_failed_snapshot(payload, previous, 'planSnapshot', 'plans', list)
 
 
 def validate_connection_target(user, host):
@@ -133,11 +152,18 @@ class CatalogStore:
             previous = self.db.execute("SELECT summary FROM sst_connect.catalog_sync_runs WHERE status='success' ORDER BY finished_at DESC LIMIT 1").fetchone()
             check_baseline(summary, previous[0] if previous else None)
             changes = {'added': 0, 'changed': 0, 'unchanged': 0}
-            old = dict(self.db.execute('SELECT batch_id,content_hash FROM sst_connect.catalog_batches').fetchall())
+            old = {row[0]:(row[1],row[2]) for row in self.db.execute('SELECT batch_id,content_hash,payload FROM sst_connect.catalog_batches').fetchall()}
             rows = []
+            stale_plans = 0
+            stale_details = 0
             for bid, payload in batches.items():
+                previous_payload = old.get(bid, (None, {}))[1]
+                payload, stale = preserve_failed_plan(payload, previous_payload)
+                stale_plans += int(stale)
+                payload, stale = preserve_failed_snapshot(payload, previous_payload, 'detailSnapshot', 'data', dict)
+                stale_details += int(stale)
                 digest = payload_hash(payload)
-                changes['added' if bid not in old else 'unchanged' if old[bid] == digest else 'changed'] += 1
+                changes['added' if bid not in old else 'unchanged' if old[bid][0] == digest else 'changed'] += 1
                 rows.append((bid, payload['name'], Jsonb(payload), digest, payload['sourceObservedAt'], run_id))
             with self.db.cursor() as cursor:
                 cursor.executemany('''INSERT INTO sst_connect.catalog_batches
@@ -147,6 +173,7 @@ class CatalogStore:
                     content_hash=excluded.content_hash,source_observed_at=excluded.source_observed_at,
                     last_seen_run=excluded.last_seen_run,last_seen_at=now(),
                     changed_at=CASE WHEN catalog_batches.content_hash<>excluded.content_hash THEN now() ELSE catalog_batches.changed_at END''', rows)
-            summary = {**summary, **changes, 'notSeenThisRunPreserved': len(set(old) - set(batches))}
+            summary = {**summary, **changes, 'planSnapshotsStale': stale_plans,
+                       'detailSnapshotsStale': stale_details, 'notSeenThisRunPreserved': len(set(old) - set(batches))}
             self.db.execute("UPDATE sst_connect.catalog_sync_runs SET status='success',finished_at=now(),summary=%s WHERE id=%s AND status='running'", (Jsonb(summary), run_id))
         return summary

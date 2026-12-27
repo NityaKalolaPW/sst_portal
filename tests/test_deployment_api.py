@@ -58,6 +58,19 @@ class DeploymentApiTests(unittest.TestCase):
         agent=self.login('Synthetic agent','agent')
         self.assertEqual(self.request('/api/directory',cookie=agent)[0],200)
 
+    def test_batch_details_require_session_and_return_public_plan_snapshot(self):
+        batch_id='a'*24
+        self.assertEqual(self.request('/api/batches/detail?id='+batch_id)[0],401)
+        agent=self.login('Synthetic agent','agent')
+        synthetic={'batchId':batch_id,'name':'Synthetic batch','changedAt':None,
+            'planSnapshot':{'status':'ok','plans':[{'title':'Plan','total':'100','notes':['Synthetic']} ]}}
+        with patch.object(self.store,'catalog_batch_detail',return_value=synthetic,create=True):
+            status, _, body = self.request('/api/batches/detail?id='+batch_id,cookie=agent)
+            self.assertEqual(status,200)
+            self.assertEqual(body['planSnapshot']['plans'][0]['notes'],['Synthetic'])
+        with patch.object(self.store,'catalog_batch_detail',return_value=None,create=True):
+            self.assertEqual(self.request('/api/batches/detail?id='+batch_id,cookie=agent)[0],404)
+
     def test_broadcast_read_state_and_retry_through_wsgi(self):
         admin=self.login('Synthetic admin','admin')
         one=self.login('Synthetic one','agent')

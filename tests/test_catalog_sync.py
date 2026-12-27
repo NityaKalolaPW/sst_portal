@@ -1,4 +1,5 @@
 import copy
+from decimal import Decimal
 from datetime import datetime, timezone, timedelta
 import json
 from pathlib import Path
@@ -6,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from src.catalog_sync import load_snapshot, check_baseline, payload_hash, validate_connection_target, expected_obsolete_listing
+from src.catalog_sync import load_snapshot, check_baseline, payload_hash, validate_connection_target, expected_obsolete_listing, preserve_failed_plan, preserve_failed_snapshot
 from src import public_catalog
 
 
@@ -35,6 +36,63 @@ class CatalogSyncTests(unittest.TestCase):
         self.assertEqual(summary['activeBatches'], 1)
         self.assertIsNone(batches[self.bid]['fee']['total'])
         self.assertEqual(batches[self.bid]['status'], 'Active')
+
+    def test_plan_fetch_retains_prices_and_notes_and_marks_invalid_identity(self):
+        other = 'b'*24
+        def response(url):
+            if self.bid in url:
+                return {'plans':[{'_id':'synthetic-plan','batchId':self.bid,'title':'Plan',
+                    'total':Decimal('2199.20'),'price':6000,'tableItems':[{'item':'Notes','enabled':True}],
+                    'descriptionPointers':['Synthetic note']}], 'comparisonTable':{'label':'Synthetic'}}, {'observedAt':self.now.isoformat()}
+            return {'plans':[{'batchId':self.bid}]}, {'observedAt':self.now.isoformat()}
+        with patch.object(public_catalog, 'api', side_effect=response):
+            data = public_catalog.collect_plan_snapshots([self.bid, other])
+        self.assertEqual(data[self.bid]['status'], 'ok')
+        self.assertEqual(data[self.bid]['plans'][0]['total'], '2199.20')
+        self.assertEqual(data[self.bid]['plans'][0]['descriptionPointers'], ['Synthetic note'])
+        self.assertEqual(data[self.bid]['plans'][0]['tableItems'][0]['item'], 'Notes')
+        self.assertEqual(data[other]['status'], 'unavailable')
+        self.assertNotIn('plans', data[other])
+
+    def test_failed_plan_fetch_keeps_old_snapshot_and_changes_are_detected(self):
+        old = {'planSnapshot':{'status':'ok','observedAt':'old','plans':[{'title':'Plan','total':'100'}]}}
+        failed = {'planSnapshot':{'status':'unavailable'}}
+        retained, stale = preserve_failed_plan(failed, old)
+        self.assertTrue(stale)
+        self.assertEqual(retained['planSnapshot']['status'], 'stale')
+        self.assertEqual(retained['planSnapshot']['plans'][0]['total'], '100')
+        self.assertEqual(retained['planSnapshot']['observedAt'], 'old')
+        self.assertEqual(preserve_failed_plan(failed, {})[0], failed)
+        fresh = copy.deepcopy(old)
+        fresh['planSnapshot']['observedAt'] = 'new'
+        self.assertEqual(payload_hash(old), payload_hash(fresh))
+        fresh['planSnapshot']['plans'][0]['total'] = '125'
+        self.assertNotEqual(payload_hash(old), payload_hash(fresh))
+        fresh['planSnapshot']['plans'][0]['total'] = '100'
+        fresh['planSnapshot']['plans'][0]['descriptionPointers'] = ['Changed note']
+        self.assertNotEqual(payload_hash(old), payload_hash(fresh))
+
+    def test_detail_identity_and_failed_refresh_preserves_old_data(self):
+        other='b'*24
+        def response(url):
+            bid=self.bid if self.bid in url else other
+            identity=bid if bid==self.bid else self.bid
+            return {'_id':identity,'name':'Synthetic','description':'<p>Source note</p>'}, {'observedAt':self.now.isoformat(),'url':url}
+        with patch.object(public_catalog,'api',side_effect=response):
+            results=public_catalog.collect_detail_snapshots([self.bid,other])
+        self.assertEqual(results[self.bid]['data']['description'],'Source note')
+        self.assertEqual(results[other]['status'],'unavailable')
+        prior={'detailSnapshot':results[self.bid]}
+        current={'detailSnapshot':{'status':'unavailable'}}
+        retained, stale=preserve_failed_snapshot(current,prior,'detailSnapshot','data',dict)
+        self.assertTrue(stale)
+        self.assertEqual(retained['detailSnapshot']['data']['description'],'Source note')
+        fresh=copy.deepcopy(prior)
+        fresh['detailSnapshot']['observedAt']='new'
+        fresh['detailSnapshot']['data']['sourceObservedAt']='new'
+        self.assertEqual(payload_hash(prior),payload_hash(fresh))
+        fresh['detailSnapshot']['data']['description']='Changed note'
+        self.assertNotEqual(payload_hash(prior),payload_hash(fresh))
 
     def test_incomplete_pages_or_duplicate_pages_rejected(self):
         group = self.data['groups.json']['b'*24]

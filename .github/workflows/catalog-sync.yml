@@ -14,7 +14,7 @@ jobs:
     # Opt in only after configuring the dedicated SST secret and usage limits.
     if: vars.SST_CATALOG_SYNC_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:

@@ -1,6 +1,6 @@
 # Daily public catalog sync
 
-The job reuses the reviewed public crawler. It discovers the public PW sitemap/navigation catalog afresh, fetches every reported listing page, validates IDs/counts/freshness and upserts selected public batch fields into the isolated `sst_connect` schema. No Apify or AI API is used. It does not crawl private/app-only batches or fetch full per-plan benefits.
+The job reuses the public crawler. It discovers the public PW sitemap/navigation catalog afresh, fetches every reported listing page, validates IDs/counts/freshness and requests public batch detail and plan comparison endpoints for each active batch. It upserts source-backed batch fields, plan prices, available comparison items and notes into the isolated `sst_connect` schema. No Apify or AI API is used. Private or app-only batches, unreturned plan fields and historical checkout prices are outside the public snapshot.
 
 ## Run locally
 
@@ -29,7 +29,7 @@ The `.github/workflows/catalog-sync.yml` workflow runs at 00:30 UTC (06:00 IST),
 2. Check the repository/account Actions allowance and spending limit; this implementation does not guarantee free hosting or runner usage. Keep paid spending disabled if a zero-cost limit is required.
 3. Set Actions variable `SST_CATALOG_SYNC_ENABLED=true`, then run the workflow once manually and inspect the result.
 
-The scheduler uses the existing GitHub repository; the frontend/backend remain on Vercel/Render. No paid Render cron service is provisioned. No raw snapshots are uploaded as CI artifacts or committed. The workflow has read-only repository permissions and a 45-minute timeout; it serializes runs. An interrupted job can leave a `running` database log; its `started_at` indicates staleness. Jobs preserve existing records on validation failure, rollback, timeout or missing source batches. Files on ephemeral CI runners are not durable exports.
+The scheduler uses the existing GitHub repository; the frontend/backend remain on Vercel/Render. No paid Render cron service is provisioned. No raw snapshots are uploaded as CI artifacts or committed. The workflow has read-only repository permissions and a 90-minute timeout; it serializes runs. Per-batch detail and plan requests increase runner time and source traffic, so review Actions usage and rate limits after the first run. An interrupted job can leave a `running` database log; its `started_at` indicates staleness. Jobs preserve existing records on validation failure, rollback, timeout or missing source batches. Files on ephemeral CI runners are not durable exports.
 
 ## Data and operational status
 
@@ -39,7 +39,8 @@ The scheduler uses the existing GitHub repository; the frontend/backend remain o
 - A drop exceeding 20% in batch/group/category counts from the last successful run blocks publication for manual review.
 - Missing batches remain stored with their previous `last_seen_run`; absence does not imply inactive. Compare against the latest successful run when identifying currently observed records.
 - Updates and the success marker share one database transaction/advisory lock. A rerun cannot duplicate batch IDs. A new observation refreshes last-seen even when business fields are unchanged.
-- The authenticated workspace has a read-only **Batch lookup** screen with search and pagination over the most recent successful public snapshot. It shows source-listed fields, last successful sync time, a failed-latest-attempt notice, and a link back to the public PW batch page. It does not claim enrolment availability or purchase eligibility.
+- Plan and detail fetches are independent: a failed per-batch fetch retains the previous successful snapshot as `stale`, or shows unavailable if no previous snapshot exists. Summary counts report successful, failed and retained stale observations. Snapshot timestamps are excluded from content-change hashes; price and note changes are included.
+- The authenticated workspace has a read-only **Batch lookup** screen with search and pagination over the most recent successful public snapshot. Expand a batch for available plan prices, comparison items and notes; stale snapshots are labelled. It shows source-listed fields, last successful sync time, a failed-latest-attempt notice, and a source link. It does not claim enrolment availability or purchase eligibility.
 - Per-change history and an admin recovery control are still absent. Failed attempts do not replace the latest successful snapshot.
 
 Advisors reported informational unused-index notices for the new indexes (expected before the first real run); retain the foreign-key/status lookup indexes. Other findings refer to existing objects and are outside this change. [Unused-index advisor reference](https://supabase.com/docs/guides/database/database-linter?lint=0005_unused_index).

@@ -168,6 +168,15 @@ document.addEventListener('keydown', event => { if (event.key === '/' && !['upda
 window.addEventListener('hashchange', navigate);
 navigate();
 
+function readablePlanValue(value) {
+  if (Array.isArray(value)) return value.map(item => `• ${readablePlanValue(item)}`).join('\n');
+  if (value && typeof value === 'object') return Object.entries(value)
+    .filter(([, entry]) => entry !== null && entry !== undefined && entry !== '')
+    .map(([key, entry]) => `${key.replace(/([a-z])([A-Z])/g, '$1 $2')}: ${readablePlanValue(entry)}`).join('\n');
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  return String(value);
+}
+
 async function loadBatches() {
   const request = ++batchRequest;
   $('#batch-status').textContent = 'Loading active batches…';
@@ -199,6 +208,57 @@ async function loadBatches() {
       if (categories.length) article.append(node('p', 'muted small', `Catalog: ${categories.join(', ')}`));
       if (batch.sourceUrl) article.append(external('View source record ↗', batch.sourceUrl));
       if (batch.sourceObservedAt) article.append(node('p', 'muted small', `Catalog snapshot ${observed(batch.sourceObservedAt)}`));
+      const details = node('details', 'batch-plan-details');
+      details.append(node('summary', '', 'View plan prices and details'));
+      const content = node('div', 'batch-plan-content');
+      details.append(content);
+      let loaded = false;
+      details.addEventListener('toggle', async () => {
+        if (!details.open || loaded) return;
+        loaded = true;
+        content.textContent = 'Loading plan details…';
+        try {
+          const response = await fetch(`/api/batches/detail?id=${encodeURIComponent(batch.batchId)}`, {cache:'no-store'});
+          if (!response.ok) throw new Error('Details unavailable');
+          const item = await response.json();
+          if (request !== batchRequest || !sessionUser) return;
+          content.replaceChildren();
+          if (item.shortDescription) content.append(node('p', '', item.shortDescription));
+          if (item.description && item.description !== item.shortDescription) content.append(node('p', '', item.description));
+          if (item.changedAt) content.append(node('p', 'muted small', `Last catalog change: ${observed(item.changedAt)}`));
+          const detail = item.detailSnapshot;
+          if (detail?.data) {
+            content.append(node('p', 'muted small', `${detail.status === 'stale' ? 'Previous batch details; latest refresh failed.' : 'Public batch details.'}${detail.observedAt ? ` Observed ${observed(detail.observedAt)}.` : ''}`));
+            for (const [key,label] of [['description','Description'],['shortDescription','Summary'],['subjects','Subjects'],['fee','Batch fee'],['board','Board'],['mode','Mode'],['validTill','Valid till'],['packValidity','Pack validity']]) {
+              const value = detail.data[key];
+              if (value !== null && value !== undefined && value !== '' && !(Array.isArray(value) && !value.length))
+                content.append(node('p', 'batch-plan-field', `${label}: ${readablePlanValue(value)}`));
+            }
+          } else if (detail?.status === 'unavailable') content.append(node('p', 'muted small', 'Additional batch details were unavailable in the latest sync.'));
+          const snapshot = item.planSnapshot;
+          if (!snapshot || snapshot.status === 'unavailable') {
+            content.append(node('p', 'muted small', 'Plan details are not available in the latest sync.'));
+            return;
+          }
+          content.append(node('p', 'muted small', `${snapshot.status === 'stale' ? 'Previous plan data; latest refresh failed.' : 'Public plan snapshot.'}${snapshot.observedAt ? ` Observed ${observed(snapshot.observedAt)}.` : ''} Confirm prices on the source before advising students.`));
+          if (!Array.isArray(snapshot.plans) || !snapshot.plans.length) content.append(node('p', '', 'No plans were listed in this public response.'));
+          for (const plan of snapshot.plans || []) {
+            const card = node('section', 'batch-plan');
+            card.append(node('h3', '', typeof plan.title === 'string' && plan.title ? plan.title : 'Unnamed plan'));
+            const fields = [['total','Advertised total'],['price','Listed price'],['priceAfterDiscount','Price after discount'],['discount','Discount'],['currency','Currency'],['status','Status'],['businessOffering','Offering'],['duration','Duration'],['durationType','Duration unit'],['tillDate','Valid till'],['itemsTotal','Items total'],['marketingCutPrice','Marketing price'],['tax','Tax'],['itemsIncluded','Included items'],['offerings','Offerings'],['offeringData','Offering details'],['tableItems','Plan comparison and notes'],['priceComponents','Price components'],['descriptionPointers','Notes'],['description','Description'],['note','Note'],['notes','Notes'],['features','Features'],['benefits','Benefits'],['termsAndConditions','Terms and conditions']];
+            for (const [key,label] of fields) {
+              const value = plan[key];
+              if (value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length)) continue;
+              card.append(node('p', 'batch-plan-field', `${label}: ${readablePlanValue(value)}`));
+            }
+            content.append(card);
+          }
+          if (snapshot.comparisonTable) content.append(node('p', 'batch-plan-field', `Comparison: ${readablePlanValue(snapshot.comparisonTable)}`));
+        } catch {
+          if (request === batchRequest) { content.textContent = 'Plan details could not be loaded. Close and reopen to retry.'; loaded = false; }
+        }
+      });
+      article.append(details);
       return article;
     });
     $('#batch-results').replaceChildren(...cards);

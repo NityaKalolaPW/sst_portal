@@ -296,6 +296,62 @@ def normalized_batch(record):
     return out
 
 
+def collect_plan_snapshots(batch_ids):
+    """Fetch public comparison data once per batch; never turn failures into empty plans."""
+    def fetch(bid):
+        try:
+            data, meta = api(API + '/v3/public/batch-service/batch-plans/' + bid + '/compare-plans')
+            if not isinstance(data, dict) or not isinstance(data.get('plans'), list):
+                raise ValueError('Unexpected plan response')
+            plans = data['plans']
+            if len(plans) > 100 or any(not isinstance(p, dict) or
+                (p.get('batchId') is not None and p['batchId'] != bid) for p in plans):
+                raise ValueError('Invalid plan identity')
+            fields = ('_id','planId','batchId','title','status','businessOffering','type','planType',
+                'total','price','priceAfterDiscount','discount','currency','tax','itemsTotal',
+                'marketingCutPrice','duration','durationType','tillDate','itemsIncluded','offerings',
+                'offeringData','tableItems','priceComponents','descriptionPointers',
+                'description','note','notes','features','benefits','termsAndConditions')
+            result = {'status':'ok', 'observedAt':meta['observedAt'],
+                'plans':[{key:p.get(key) for key in fields} for p in plans],
+                'comparisonTable':data.get('comparisonTable'), 'tableType':data.get('tableType')}
+            return bid, json.loads(json.dumps(result, ensure_ascii=False, default=str))
+        except Exception as error:
+            return bid, {'status':'unavailable', 'error':type(error).__name__}
+    results = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pending = [pool.submit(fetch, bid) for bid in batch_ids]
+        for future in as_completed(pending):
+            bid, result = future.result()
+            results[bid] = result
+            if len(results) % 100 == 0 or len(results) == len(batch_ids):
+                print(f'PLANS completed={len(results)}/{len(batch_ids)} unavailable={sum(v["status"] != "ok" for v in results.values())}', flush=True)
+    return results
+
+
+def collect_detail_snapshots(batch_ids):
+    def fetch(bid):
+        try:
+            data, meta = api(API + '/v3/batches/' + bid + '/details')
+            if not isinstance(data, dict) or data.get('_id') != bid:
+                raise ValueError('Unexpected batch detail identity')
+            value = normalized_batch({'batch':data, 'sourceUrl':meta['url'],
+                                      'observedAt':meta['observedAt'], 'groups':[]})
+            return bid, {'status':'ok', 'observedAt':meta['observedAt'],
+                         'data':json.loads(json.dumps(value, ensure_ascii=False, default=str))}
+        except Exception as error:
+            return bid, {'status':'unavailable', 'error':type(error).__name__}
+    results = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pending = [pool.submit(fetch, bid) for bid in batch_ids]
+        for future in as_completed(pending):
+            bid, result = future.result()
+            results[bid] = result
+            if len(results) % 100 == 0 or len(results) == len(batch_ids):
+                print(f'DETAILS completed={len(results)}/{len(batch_ids)} unavailable={sum(v["status"] != "ok" for v in results.values())}', flush=True)
+    return results
+
+
 def enrich():
     records=read('listing-batches.json',{})
     active={bid:r for bid,r in records.items() if r['batch'].get('status')=='Active'}

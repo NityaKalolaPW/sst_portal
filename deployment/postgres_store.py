@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import os
 import secrets
+import re
 
 from src.announcements import AccessError, digest
 from src.directory import safe_url
@@ -269,6 +270,18 @@ class PostgresStore:
                 FROM sst_connect.catalog_batches WHERE {where} ORDER BY lower(name),batch_id LIMIT %s OFFSET %s''',
                 [*params,limit,offset]).fetchall()
         return {'items':rows,'total':total,'offset':offset,'limit':limit}
+
+    def catalog_batch_detail(self, batch_id):
+        if not isinstance(batch_id, str) or not re.fullmatch(r'[0-9a-f]{24}', batch_id):
+            raise ValueError('Invalid batch ID')
+        with self.connection() as db:
+            return db.execute('''SELECT batch_id AS "batchId",name,
+                payload->'planSnapshot' AS "planSnapshot", payload->'detailSnapshot' AS "detailSnapshot", payload->>'description' AS description,
+                payload->>'shortDescription' AS "shortDescription", payload->>'sourceUrl' AS "sourceUrl",
+                payload->>'sourceObservedAt' AS "sourceObservedAt", changed_at AS "changedAt"
+                FROM sst_connect.catalog_batches WHERE batch_id=%s AND
+                last_seen_run=(SELECT id FROM sst_connect.catalog_sync_runs WHERE status='success'
+                ORDER BY finished_at DESC LIMIT 1)''', (batch_id,)).fetchone()
 
     def catalog_status(self):
         with self.connection() as db:
