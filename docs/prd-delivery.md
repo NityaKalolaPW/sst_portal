@@ -14,6 +14,8 @@ This is implementation progress, not a completed rollout or accepted PRD baselin
 
 ## Remaining sequence
 
+Batch date display now includes registration end and flags malformed dates, common placeholder years and timestamps without a timezone. Values remain source observations; these warnings do not establish eligibility or verify whether a date is a placeholder. Batch filters and identity/detail work remain in progress.
+
 | Order | Requirements | Work | Dependency |
 | --- | --- | --- | --- |
 | 2 | FR-02, FR-03, FR-15 | Batch identity/details, source-backed filters and invalid/sentinel date handling | Keep the supplied 2,000-record export distinct from the separately authorized public crawl; preserve source scope |

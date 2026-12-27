@@ -3,7 +3,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '../..');
 const output = path.join(root, 'dist');
 fs.mkdirSync(output, {recursive: true});
-const assets = ['index.html', 'style.css', 'app.js', 'announcements.js', 'users.js', 'search.mjs', 'sst-connect-logo.png'];
+const assets = ['index.html', 'style.css', 'app.js', 'announcements.js', 'users.js', 'search.mjs', 'batch-date.mjs', 'sst-connect-logo.png'];
 for (const entry of fs.readdirSync(output)) {
   if (!assets.includes(entry)) throw new Error('Unexpected file in dist; inspect artifacts before building');
 }

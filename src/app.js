@@ -1,5 +1,6 @@
 import {filterRecords} from '/search.mjs';
 import {sessionUser} from '/announcements.js';
+import {batchDate} from '/batch-date.mjs';
 import '/users.js';
 
 const $ = selector => document.querySelector(selector);
@@ -193,7 +194,7 @@ async function loadBatches() {
       article.append(node('p', 'batch-meta', metadata.join(' · ') || 'Batch details are limited in the public catalog.'));
       const fee = batch.fee || {};
       article.append(node('p', '', `Listed fee: ${fee.total == null ? 'Not provided' : `${fee.total}${fee.currency ? ` ${fee.currency}` : ''}`}`));
-      article.append(node('p', 'muted small', `Start: ${batch.startDate || 'not listed'} · End: ${batch.endDate || 'not listed'} · Testing batch: ${batch.isTestingBatch === 'true' ? 'Yes' : batch.isTestingBatch === 'false' ? 'No' : 'Not listed'}`));
+      article.append(node('p', 'muted small', `Start: ${batchDate(batch.startDate)} · End: ${batchDate(batch.endDate)} · Registration ends: ${batchDate(batch.registrationEndDate)} · Testing batch: ${batch.isTestingBatch === 'true' ? 'Yes' : batch.isTestingBatch === 'false' ? 'No' : 'Not listed'}`));
       const categories = Array.isArray(batch.categories) ? batch.categories : [];
       if (categories.length) article.append(node('p', 'muted small', `Catalog: ${categories.join(', ')}`));
       if (batch.sourceUrl) article.append(external('View source record ↗', batch.sourceUrl));
