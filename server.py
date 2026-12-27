@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, parse_qs
 from src.announcements import AnnouncementStore, AccessError
 
 ROOT = Path(__file__).resolve().parent
-STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/announcements.js': ('announcements.js', 'text/javascript'), '/users.js': ('users.js', 'text/javascript'), '/search.mjs': ('search.mjs', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/announcements.js': ('announcements.js', 'text/javascript'), '/users.js': ('users.js', 'text/javascript'), '/search.mjs': ('search.mjs', 'text/javascript'), '/style.css': ('style.css', 'text/css'), '/sst-connect-logo.png': ('sst-connect-logo.png', 'image/png')}
 
 
 def read_directory(path):

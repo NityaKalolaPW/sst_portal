@@ -296,8 +296,8 @@ if (access !== null) history.replaceState(null, '', '/#updates');
 try {
   let session = access !== null ? await api('/api/access', {token: access}) : await api('/api/session');
   if (completingLogin && access === null) {
-    for (let attempt = 0; !session.user && attempt < 4; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 500));
+    for (let attempt = 0; !session.user && attempt < 30; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
       session = await api('/api/session');
     }
     history.replaceState(null, '', '/#updates');
