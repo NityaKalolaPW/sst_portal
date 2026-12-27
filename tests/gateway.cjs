@@ -8,6 +8,11 @@ async function invoke(handler,req={}){const headers={};let body;const res={setHe
 async function main(){
  const deployment=JSON.parse(fs.readFileSync('vercel.json','utf8'));
  assert.deepEqual(deployment.rewrites,[{source:'/api/:path*',destination:'/api/gateway'}], 'Nested API routes must reach the fixed gateway function');
+ const csp=deployment.headers.flatMap(group=>group.headers).find(header=>header.key==='Content-Security-Policy').value;
+ assert.match(csp,/style-src-attr 'unsafe-inline'/,'GIS needs inline style attributes for its rendered button');
+ assert.match(csp,/sha256-88QphsXJQwxKP9xXR175ZSMzpaq6Swzj9u3QQ\+G2Wig=/,'Allow the observed GIS inline style block');
+ assert.match(csp,/form-action 'self'/,'The Google callback may submit only to this workspace origin');
+ assert.doesNotMatch(csp,/form-action 'none'/);
  assert(fs.existsSync('api/gateway.js'));
  let sent;
  const handler=createHandler({config,fetcher:async(url,options)=>{sent={url:String(url),options};return new Response(JSON.stringify({ok:true}),{status:200,headers:{'Content-Type':'application/json','Set-Cookie':'__Host-sst_session=synthetic; Secure; HttpOnly; Path=/'}});}});
