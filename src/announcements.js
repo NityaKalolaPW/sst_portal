@@ -127,6 +127,7 @@ function element(tag, className, text) {
 
 async function api(path, payload) {
   const options = {cache: 'no-store', credentials: 'same-origin'};
+  if (path === '/api/session') options.signal = AbortSignal.timeout(8000);
   if (payload !== undefined) Object.assign(options, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-SST-Request': '1'}, body: JSON.stringify(payload)});
   const response = await fetch(path, options);
   const contentType = response.headers.get('content-type') || '';
@@ -307,20 +308,23 @@ setInterval(() => { if (!document.hidden) refresh(); }, 10000);
 
 const access = location.hash.startsWith('#access=') ? location.hash.slice(8) : null;
 const completingLogin = new URLSearchParams(location.search).get('login') === 'complete';
-if (access !== null) history.replaceState(null, '', '/#updates');
-try {
-  let session = access !== null ? await api('/api/access', {token: access}) : await api('/api/session');
-  if (completingLogin && access === null) {
-    for (let attempt = 0; !session.user && attempt < 30; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      session = await api('/api/session');
-    }
-    history.replaceState(null, '', '/#updates');
+if (access !== null || completingLogin) history.replaceState(null, '', '/#updates');
+async function recoverCompletedLogin(version) {
+  for (let attempt = 0; attempt < 30 && !user && version === signInGeneration; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (user || version !== signInGeneration) return;
+    await resumeWorkspace();
   }
-  setUser(session.user);
-  if (completingLogin && !session.user) $('#signin-status').textContent = 'Sign-in could not be completed. Please retry.';
+}
+try {
+  const session = access !== null ? await api('/api/access', {token: access}) : await api('/api/session');
+  if (!user) setUser(session.user);
+  if (completingLogin && !user) void recoverCompletedLogin(signInGeneration);
   await refresh();
 } catch (error) {
-  setUser(null);
-  $('#issue-live').textContent = access !== null ? error.message : 'Sign-in could not be checked. Please retry.';
+  if (!user) {
+    setUser(null);
+    $('#issue-live').textContent = access !== null ? error.message : 'Sign-in could not be checked. Please retry.';
+    if (completingLogin) void recoverCompletedLogin(signInGeneration);
+  }
 }

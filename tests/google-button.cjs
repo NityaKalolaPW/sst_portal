@@ -14,7 +14,7 @@ const vm = require('node:vm');
     if (!elements.has(selector)) elements.set(selector,element());
     return elements.get(selector);
   }, createElement:element, addEventListener(){}, body:element()};
-  const context = {document, console, URLSearchParams, URL,
+  const context = {document, console, URLSearchParams, URL, AbortSignal,
     CustomEvent:class {}, location:{hash:'',search:''}, history:{replaceState(){}},
     window:{dispatchEvent(){},addEventListener(name,handler){windowListeners[name]=handler;},google:{accounts:{id:{
       initialize(value){configuration=value;},renderButton(target,value){button=value;}
@@ -29,7 +29,7 @@ const vm = require('node:vm');
       return {ok:true,headers:{get:name=>name==='content-type'?'application/json; charset=utf-8':null},json:async()=>data};
     }};
   const source=fs.readFileSync('src/announcements.js','utf8').replace('export {user as sessionUser};','');
-  await vm.runInNewContext(`(async()=>{${source}\nawait prepareGoogleSignIn();})()`,context);
+  await vm.runInNewContext(`(async()=>{${source}\nglobalThis.triggerRecovery=()=>recoverCompletedLogin(signInGeneration); await prepareGoogleSignIn();})()`,context);
   assert.equal(configuration.use_fedcm_for_button,true);
   assert.equal(configuration.button_auto_select,false);
   assert.equal(configuration.nonce,'synthetic-browser-nonce-1234567890');
@@ -49,8 +49,12 @@ const vm = require('node:vm');
   assert.equal(requests.length,requestsBeforeCallback);
   assert.match(document.querySelector('#signin-status').textContent,/Finishing Google sign-in/);
   assert.equal(timers.size,0);
+  const recovery=context.triggerRecovery();
+  const recoveryTimer=[...timers.values()].find(t=>t.delay===1000);
+  assert.ok(recoveryTimer);
   sessionUser={id:1,name:'Synthetic Agent',role:'agent'};
-  await windowListeners.focus();
+  recoveryTimer.callback();
+  await recovery;
   assert.equal(document.querySelector('#workspace-shell').hidden,false);
   assert.equal(document.querySelector('#login-layout').hidden,true);
   console.log('Google button contract, click feedback and authenticated transition: passed');
