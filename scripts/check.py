@@ -59,3 +59,4 @@ subprocess.run([node, '--input-type=module'], input=script.encode('utf-8'), chec
 subprocess.run([node,'--input-type=commonjs'],input=(ROOT/'tests/gateway.cjs').read_bytes(),check=True,cwd=ROOT)
 subprocess.run([node, str(ROOT/'tests/google-button.cjs')], check=True, cwd=ROOT)
 subprocess.run([node, str(ROOT/'tests/batch-date.mjs')], check=True, cwd=ROOT)
+subprocess.run([node, str(ROOT/'tests/batch-display.mjs')], check=True, cwd=ROOT)

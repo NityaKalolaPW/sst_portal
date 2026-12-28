@@ -1,6 +1,6 @@
 import {filterRecords} from '/search.mjs';
 import {sessionUser} from '/announcements.js';
-import {batchDate} from '/batch-date.mjs';
+import {displayDate, displayMoney, sourceText, planName, planFeatures, textNotes, metadataParts} from '/batch-display.mjs';
 import '/users.js';
 
 const $ = selector => document.querySelector(selector);
@@ -168,15 +168,6 @@ document.addEventListener('keydown', event => { if (event.key === '/' && !['upda
 window.addEventListener('hashchange', navigate);
 navigate();
 
-function readablePlanValue(value) {
-  if (Array.isArray(value)) return value.map(item => `• ${readablePlanValue(item)}`).join('\n');
-  if (value && typeof value === 'object') return Object.entries(value)
-    .filter(([, entry]) => entry !== null && entry !== undefined && entry !== '')
-    .map(([key, entry]) => `${key.replace(/([a-z])([A-Z])/g, '$1 $2')}: ${readablePlanValue(entry)}`).join('\n');
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
-  return String(value);
-}
-
 async function loadBatches() {
   const request = ++batchRequest;
   $('#batch-status').textContent = 'Loading active batches…';
@@ -198,16 +189,19 @@ async function loadBatches() {
     const cards = data.items.map(batch => {
       const article = node('article', 'batch-card');
       article.append(node('h2', '', batch.name));
-      article.append(node('p', 'muted small', `Batch ID: ${batch.batchId}`));
-      const metadata = [batch.exam, batch.primaryExam, batch.class && `Class ${batch.class}`, batch.language, batch.mode].filter(Boolean).map(v => Array.isArray(v) ? v.join(', ') : v);
+      const metadata = metadataParts(batch);
       article.append(node('p', 'batch-meta', metadata.join(' · ') || 'Batch details are limited in the public catalog.'));
       const fee = batch.fee || {};
-      article.append(node('p', '', `Listed fee: ${fee.total == null ? 'Not provided' : `${fee.total}${fee.currency ? ` ${fee.currency}` : ''}`}`));
-      article.append(node('p', 'muted small', `Start: ${batchDate(batch.startDate)} · End: ${batchDate(batch.endDate)} · Registration ends: ${batchDate(batch.registrationEndDate)} · Testing batch: ${batch.isTestingBatch === 'true' ? 'Yes' : batch.isTestingBatch === 'false' ? 'No' : 'Not listed'}`));
+      article.append(node('p', 'batch-fee', `Batch fee: ${displayMoney(fee.total, fee.currency)}`));
+      article.append(node('p', 'muted small', `Starts: ${displayDate(batch.startDate)} ? Ends: ${displayDate(batch.endDate)}`));
+      article.append(node('p', 'muted small', `Registration ends: ${displayDate(batch.registrationEndDate)}`));
       const categories = Array.isArray(batch.categories) ? batch.categories : [];
-      if (categories.length) article.append(node('p', 'muted small', `Catalog: ${categories.join(', ')}`));
-      if (batch.sourceUrl) article.append(external('View source record ↗', batch.sourceUrl));
-      if (batch.sourceObservedAt) article.append(node('p', 'muted small', `Catalog snapshot ${observed(batch.sourceObservedAt)}`));
+      const reference = node('details', 'batch-reference');
+      reference.append(node('summary', '', 'Source and batch ID'), node('p', 'muted small', `Batch ID: ${batch.batchId}`));
+      if (categories.length) reference.append(node('p', 'muted small', `Source categories: ${categories.join(', ')}`));
+      if (batch.sourceUrl) reference.append(external('View source record ?', batch.sourceUrl));
+      if (batch.sourceObservedAt) reference.append(node('p', 'muted small', `Catalog snapshot ${observed(batch.sourceObservedAt)}`));
+      article.append(reference);
       const details = node('details', 'batch-plan-details');
       details.append(node('summary', '', 'View plan prices and details'));
       const content = node('div', 'batch-plan-content');
@@ -223,37 +217,77 @@ async function loadBatches() {
           const item = await response.json();
           if (request !== batchRequest || !sessionUser) return;
           content.replaceChildren();
-          if (item.shortDescription) content.append(node('p', '', item.shortDescription));
-          if (item.description && item.description !== item.shortDescription) content.append(node('p', '', item.description));
           if (item.changedAt) content.append(node('p', 'muted small', `Last catalog change: ${observed(item.changedAt)}`));
           const detail = item.detailSnapshot;
-          if (detail?.data) {
-            content.append(node('p', 'muted small', `${detail.status === 'stale' ? 'Previous batch details; latest refresh failed.' : 'Public batch details.'}${detail.observedAt ? ` Observed ${observed(detail.observedAt)}.` : ''}`));
-            for (const [key,label] of [['description','Description'],['shortDescription','Summary'],['subjects','Subjects'],['fee','Batch fee'],['board','Board'],['mode','Mode'],['validTill','Valid till'],['packValidity','Pack validity']]) {
-              const value = detail.data[key];
-              if (value !== null && value !== undefined && value !== '' && !(Array.isArray(value) && !value.length))
-                content.append(node('p', 'batch-plan-field', `${label}: ${readablePlanValue(value)}`));
+          if (detail?.status === 'stale') content.append(node('p', 'batch-warning', 'Batch details below are from an earlier sync; the latest refresh failed.'));
+          const source = detail?.data || item;
+          const descriptions = [...new Set([source.shortDescription, source.description, item.shortDescription, item.description].map(sourceText).filter(Boolean))];
+          const subjects = Array.isArray(source.subjects) ? source.subjects.map(subject => typeof subject?.name === 'string' ? subject.name.trim() : '').filter(Boolean) : [];
+          if (descriptions.length || subjects.length || source.board) {
+            const about = node('details', 'batch-about');
+            about.append(node('summary', '', 'About this batch'));
+            if (source.board) about.append(node('p', '', `Board: ${source.board}`));
+            if (subjects.length) about.append(node('p', '', `Subjects: ${[...new Set(subjects)].join(', ')}`));
+            for (const text of descriptions) {
+              const paragraphs = text.split(/\s+(?=\d{2}\.\s)/);
+              if (paragraphs.length > 1) {
+                const list = node('ul', 'batch-description-list');
+                for (const paragraph of paragraphs) list.append(node('li', '', paragraph));
+                about.append(list);
+              } else about.append(node('p', 'batch-description', text));
             }
+            content.append(about);
           } else if (detail?.status === 'unavailable') content.append(node('p', 'muted small', 'Additional batch details were unavailable in the latest sync.'));
           const snapshot = item.planSnapshot;
           if (!snapshot || snapshot.status === 'unavailable') {
-            content.append(node('p', 'muted small', 'Plan details are not available in the latest sync.'));
+            content.append(node('p', 'batch-warning', 'Plan details are not available in the latest sync.'));
             return;
           }
-          content.append(node('p', 'muted small', `${snapshot.status === 'stale' ? 'Previous plan data; latest refresh failed.' : 'Public plan snapshot.'}${snapshot.observedAt ? ` Observed ${observed(snapshot.observedAt)}.` : ''} Confirm prices on the source before advising students.`));
+          content.append(node('p', 'muted small', `${snapshot.status === 'stale' ? 'Previous plan data; latest refresh failed.' : 'Public plan snapshot.'}${snapshot.observedAt ? ` Observed ${observed(snapshot.observedAt)}.` : ''} Amounts are rounded to two decimal places. Confirm on the source before advising students.`));
           if (!Array.isArray(snapshot.plans) || !snapshot.plans.length) content.append(node('p', '', 'No plans were listed in this public response.'));
-          for (const plan of snapshot.plans || []) {
+          for (const plan of Array.isArray(snapshot.plans) ? snapshot.plans : []) {
+            if (!plan || typeof plan !== 'object') continue;
             const card = node('section', 'batch-plan');
-            card.append(node('h3', '', typeof plan.title === 'string' && plan.title ? plan.title : 'Unnamed plan'));
-            const fields = [['total','Advertised total'],['price','Listed price'],['priceAfterDiscount','Price after discount'],['discount','Discount'],['currency','Currency'],['status','Status'],['businessOffering','Offering'],['duration','Duration'],['durationType','Duration unit'],['tillDate','Valid till'],['itemsTotal','Items total'],['marketingCutPrice','Marketing price'],['tax','Tax'],['itemsIncluded','Included items'],['offerings','Offerings'],['offeringData','Offering details'],['tableItems','Plan comparison and notes'],['priceComponents','Price components'],['descriptionPointers','Notes'],['description','Description'],['note','Note'],['notes','Notes'],['features','Features'],['benefits','Benefits'],['termsAndConditions','Terms and conditions']];
-            for (const [key,label] of fields) {
-              const value = plan[key];
-              if (value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length)) continue;
-              card.append(node('p', 'batch-plan-field', `${label}: ${readablePlanValue(value)}`));
+            card.append(node('h3', '', planName(plan)));
+            card.append(node('p', 'plan-price', `Advertised total: ${displayMoney(plan.total, plan.currency)}`));
+            if (plan.price !== null && plan.price !== undefined) card.append(node('p', 'muted small', `Listed price: ${displayMoney(plan.price, plan.currency)}`));
+            if (plan.priceAfterDiscount !== null && plan.priceAfterDiscount !== undefined && Number(plan.priceAfterDiscount) !== Number(plan.total))
+              card.append(node('p', 'batch-warning', `Other source price after discount: ${displayMoney(plan.priceAfterDiscount, plan.currency)}. It differs from the advertised total; verify on the source.`));
+            if (typeof plan.status === 'string' && plan.status) card.append(node('p', 'muted small', `Source status: ${plan.status}`));
+            const features = planFeatures(plan.tableItems);
+            if (features.length) {
+              const featureDetails=node('details','plan-features');
+              featureDetails.append(node('summary','',`Plan features (${features.length})`));
+              for (const [flag,label] of [[true,'Included'],[false,'Not included'],[null,'Inclusion not specified']]) {
+                const entries=features.filter(feature=>feature.included===flag);
+                if (!entries.length) continue;
+                featureDetails.append(node('h4','',label));
+                const list=node('ul','plan-feature-list');
+                for (const feature of entries) list.append(node('li','',feature.description ? `${feature.label} ? ${feature.description}` : feature.label));
+                featureDetails.append(list);
+              }
+              card.append(featureDetails);
+            }
+            const notes=[...new Set([plan.descriptionPointers,plan.description,plan.note,plan.notes,plan.features,plan.benefits,plan.termsAndConditions].flatMap(textNotes))];
+            if (notes.length) {
+              const noteDetails=node('details','plan-notes');
+              noteDetails.append(node('summary','','Plan notes'));
+              const list=node('ul','plan-feature-list');
+              for (const note of notes) list.append(node('li','',note));
+              noteDetails.append(list); card.append(noteDetails);
             }
             content.append(card);
           }
-          if (snapshot.comparisonTable) content.append(node('p', 'batch-plan-field', `Comparison: ${readablePlanValue(snapshot.comparisonTable)}`));
+          if (Array.isArray(snapshot.comparisonTable)) {
+            const descriptions=snapshot.comparisonTable.flatMap(group => Array.isArray(group?.offering) ? group.offering : [])
+              .filter(entry => sourceText(entry?.displayName) && sourceText(entry?.description));
+            if (descriptions.length) {
+              const more=node('details','plan-notes');
+              more.append(node('summary','','Source feature descriptions'));
+              for (const entry of descriptions) more.append(node('p','',`${sourceText(entry.displayName)}: ${sourceText(entry.description)}`));
+              content.append(more);
+            }
+          }
         } catch {
           if (request === batchRequest) { content.textContent = 'Plan details could not be loaded. Close and reopen to retry.'; loaded = false; }
         }

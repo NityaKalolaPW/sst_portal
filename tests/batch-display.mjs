@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {displayMoney, displayDate, sourceText, planName, planFeatures, textNotes, metadataParts} from '../src/batch-display.mjs';
+
+assert.equal(displayMoney(999.1999999999998, 'INR'), 'INR 999.20');
+assert.equal(displayMoney(999.1999999999998, null), '999.20 (currency not specified)');
+for (const invalid of [null, '', [], {}, false, 'bad', -1]) assert.equal(displayMoney(invalid, 'INR'), 'Not listed');
+assert.match(displayDate('2026-06-04T00:00:00.000Z'), /4 Jun 2026.*IST/);
+assert.match(displayDate('2026-02-30'), /Invalid source date/);
+assert.match(displayDate('2026-06-04T00:00:00'), /timezone not supplied/);
+assert.equal(sourceText('.desc-container { display: flex; } .desc-row { padding: 4px; } 01. Source note'), '01. Source note');
+assert.equal(sourceText('<style>.x {color:red}</style><p>Notes</p>'), 'Notes');
+assert.equal(planName({title:'',businessOffering:'INFINITY_PRO'}), 'INFINITY PRO');
+assert.deepEqual(planFeatures({'Classroom Notes':true, 'Exam kit':false, 'Unknown':null}), [
+  {label:'Classroom Notes',included:true}, {label:'Exam kit',included:false}
+]);
+assert.deepEqual(planFeatures([{item:'Lecture',enabled:true,description:'Live'}]),[{label:'Lecture',included:true,description:'Live'}]);
+assert.deepEqual(textNotes({pointers:[{text:'Live classes',image:'https://example.test/icon.svg'}]}), ['Live classes']);
+assert.deepEqual(metadataParts({exam:['IIT-JEE'],primaryExam:'IIT-JEE',class:'11',language:'Marathi',mode:'ONLINE'}),
+  ['IIT-JEE','Class 11','Marathi','ONLINE']);
+console.log('Readable batch display assertions passed.');
