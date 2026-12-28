@@ -1,6 +1,6 @@
 import {filterRecords} from '/search.mjs';
 import {sessionUser} from '/announcements.js';
-import {displayDate, displayMoney, sourceText, planName, planFeatures, textNotes, metadataParts} from '/batch-display.mjs';
+import {displayDate, displayMoney, sourceText, planName, planFeatures, textNotes, metadataParts, conflictingPrice} from '/batch-display.mjs';
 import '/users.js';
 
 const $ = selector => document.querySelector(selector);
@@ -223,75 +223,97 @@ async function loadBatches() {
           const item = await response.json();
           if (request !== batchRequest || !sessionUser) return;
           content.replaceChildren();
-          if (item.changedAt) content.append(node('p', 'muted small', `Last catalog change: ${observed(item.changedAt)}`));
+          const section = (title, open = false) => {
+            const wrapper = node('details', 'batch-section');
+            wrapper.open = open;
+            wrapper.append(node('summary', '', title));
+            const body = node('div', 'batch-section-body');
+            wrapper.append(body); content.append(wrapper);
+            return body;
+          };
+          const featuresBody=section('Features', true), aboutBody=section('About'), scheduleBody=section('Schedule'),
+                teachersBody=section('Teachers'), freeBody=section('Free Content'), moreBody=section('More Details');
           const detail = item.detailSnapshot;
-          if (detail?.status === 'stale') content.append(node('p', 'batch-warning', 'Batch details below are from an earlier sync; the latest refresh failed.'));
+          if (detail?.status === 'stale') moreBody.append(node('p', 'batch-warning', 'Batch details are from an earlier sync; the latest refresh failed.'));
           const source = detail?.data || item;
           const descriptions = [...new Set([source.shortDescription, source.description, item.shortDescription, item.description].map(sourceText).filter(Boolean))];
-          const subjects = Array.isArray(source.subjects) ? source.subjects.map(subject => typeof subject?.name === 'string' ? subject.name.trim() : '').filter(Boolean) : [];
-          if (descriptions.length || subjects.length || source.board) {
-            const about = node('details', 'batch-about');
-            about.append(node('summary', '', 'About this batch'));
-            if (source.board) about.append(node('p', '', `Board: ${source.board}`));
-            if (subjects.length) about.append(node('p', '', `Subjects: ${[...new Set(subjects)].join(', ')}`));
-            for (const text of descriptions) {
-              const paragraphs = text.split(/\s+(?=\d{2}\.\s)/);
-              if (paragraphs.length > 1) {
-                const list = node('ul', 'batch-description-list');
-                for (const paragraph of paragraphs) list.append(node('li', '', paragraph));
-                about.append(list);
-              } else about.append(node('p', 'batch-description', text));
-            }
-            content.append(about);
-          } else if (detail?.status === 'unavailable') content.append(node('p', 'muted small', 'Additional batch details were unavailable in the latest sync.'));
-          const snapshot = item.planSnapshot;
-          if (!snapshot || snapshot.status === 'unavailable') {
-            content.append(node('p', 'batch-warning', 'Plan details are not available in the latest sync.'));
-            return;
+          const sectionSubjects = Array.isArray(detail?.sections?.subjects) ? detail.sections.subjects : [];
+          const oldSubjects = Array.isArray(source.subjects) ? source.subjects.map(subject => typeof subject?.name === 'string' ? subject.name.trim() : '').filter(Boolean) : [];
+          const subjects = sectionSubjects.map(subject => subject.name).filter(Boolean);
+          if (subjects.length || oldSubjects.length) aboutBody.append(node('p', '', `Subjects: ${[...new Set(subjects.length ? subjects : oldSubjects)].join(', ')}`));
+          for (const text of descriptions) {
+            const paragraphs = text.split(/\s+(?=\d{2}\.\s)/);
+            if (paragraphs.length > 1) {
+              const list = node('ul', 'batch-description-list');
+              for (const paragraph of paragraphs) list.append(node('li', '', paragraph));
+              aboutBody.append(list);
+            } else aboutBody.append(node('p', 'batch-description', text));
           }
-          content.append(node('p', 'muted small', `${snapshot.status === 'stale' ? 'Previous plan data; latest refresh failed.' : 'Public plan snapshot.'}${snapshot.observedAt ? ` Observed ${observed(snapshot.observedAt)}.` : ''} Amounts are rounded to two decimal places. Confirm on the source before advising students.`));
-          if (!Array.isArray(snapshot.plans) || !snapshot.plans.length) content.append(node('p', '', 'No plans were listed in this public response.'));
-          for (const plan of Array.isArray(snapshot.plans) ? snapshot.plans : []) {
-            if (!plan || typeof plan !== 'object') continue;
-            const card = node('section', 'batch-plan');
-            card.append(node('h3', '', planName(plan)));
-            card.append(node('p', 'plan-price', `Advertised total: ${displayMoney(plan.total, plan.currency)}`));
-            if (plan.price !== null && plan.price !== undefined) card.append(node('p', 'muted small', `Listed price: ${displayMoney(plan.price, plan.currency)}`));
-            if (plan.priceAfterDiscount !== null && plan.priceAfterDiscount !== undefined && Number(plan.priceAfterDiscount) !== Number(plan.total))
-              card.append(node('p', 'batch-warning', `Other source price after discount: ${displayMoney(plan.priceAfterDiscount, plan.currency)}. It differs from the advertised total; verify on the source.`));
-            if (typeof plan.status === 'string' && plan.status) card.append(node('p', 'muted small', `Source status: ${plan.status}`));
-            const features = planFeatures(plan.tableItems);
-            if (features.length) {
-              const featureDetails=node('details','plan-features');
-              featureDetails.append(node('summary','',`Plan features (${features.length})`));
-              for (const [flag,label] of [[true,'Included'],[false,'Not included'],[null,'Inclusion not specified']]) {
-                const entries=features.filter(feature=>feature.included===flag);
-                if (!entries.length) continue;
-                featureDetails.append(node('h4','',label));
-                const list=node('ul','plan-feature-list');
-                for (const feature of entries) list.append(node('li','',feature.description ? `${feature.label} ? ${feature.description}` : feature.label));
-                featureDetails.append(list);
-              }
-              card.append(featureDetails);
-            }
-            const notes=[...new Set([plan.descriptionPointers,plan.description,plan.note,plan.notes,plan.features,plan.benefits,plan.termsAndConditions].flatMap(textNotes))];
-            if (notes.length) {
-              const noteDetails=node('details','plan-notes');
-              noteDetails.append(node('summary','','Plan notes'));
+          if (!descriptions.length && !subjects.length && !oldSubjects.length) aboutBody.append(node('p','muted small','Batch description is not available in this snapshot.'));
+          scheduleBody.append(node('p','',`Starts: ${displayDate(batch.startDate)}`), node('p','',`Ends: ${displayDate(batch.endDate)}`), node('p','',`Registration ends: ${displayDate(batch.registrationEndDate)}`));
+          let scheduleCount=0;
+          for (const subject of sectionSubjects) for (const entry of Array.isArray(subject.schedules) ? subject.schedules : []) {
+            const parts = [['day','Day'],['days','Days'],['startTime','Starts'],['endTime','Ends'],['startDate','Start date'],['endDate','End date'],['timezone','Time zone'],['description','Details']]
+              .filter(([key]) => entry[key] !== null && entry[key] !== undefined && entry[key] !== '')
+              .map(([key,label]) => `${label}: ${typeof entry[key] === 'string' && /^\d{4}-\d{2}-\d{2}/.test(entry[key]) ? displayDate(entry[key]) : String(entry[key])}`);
+            if (parts.length) { scheduleBody.append(node('p','',`${subject.name || 'Subject'} ? ${parts.join(' ? ')}`)); scheduleCount++; }
+          }
+          if (!scheduleCount) scheduleBody.append(node('p','muted small','A class-by-class timetable was not provided in this snapshot.'));
+          const teacherKeys = new Set();
+          for (const subject of sectionSubjects) for (const teacher of Array.isArray(subject.teachers) ? subject.teachers : []) {
+            if (!teacher.name) continue;
+            const label = `${teacher.name}${teacher.subject ? ` ? ${teacher.subject}` : ''}`;
+            if (!teacherKeys.has(label)) { teachersBody.append(node('p','',label)); teacherKeys.add(label); }
+          }
+          if (!teacherKeys.size) teachersBody.append(node('p','muted small','Teacher details are not available in this snapshot.'));
+          const free=item.freeContentSnapshot;
+          if (!free || free.status==='unavailable') freeBody.append(node('p','muted small','Free content is not available in this snapshot.'));
+          else {
+            if (free.status==='stale') freeBody.append(node('p','batch-warning','Showing a previous snapshot; the latest free content refresh failed.'));
+            if (free.observedAt) freeBody.append(node('p','muted small',`Observed ${observed(free.observedAt)}. Open the PW source for viewing availability.`));
+            const items=Array.isArray(free.items) ? free.items : [];
+            if (!items.length) freeBody.append(node('p','muted small','No free content was returned by the public source.'));
+            else {
               const list=node('ul','plan-feature-list');
-              for (const note of notes) list.append(node('li','',note));
-              noteDetails.append(list); card.append(noteDetails);
+              for (const entry of items) if (entry?.title) list.append(node('li','',`${entry.title}${entry.duration ? ` ? ${entry.duration}` : ''}`));
+              freeBody.append(list);
             }
-            content.append(card);
           }
-          if (Array.isArray(snapshot.comparisonTable)) {
-            const descriptions=snapshot.comparisonTable.flatMap(group => Array.isArray(group?.offering) ? group.offering : [])
-              .filter(entry => sourceText(entry?.displayName) && sourceText(entry?.description));
-            if (descriptions.length) {
-              const more=node('details','plan-notes');
-              more.append(node('summary','','Source feature descriptions'));
-              for (const entry of descriptions) more.append(node('p','',`${sourceText(entry.displayName)}: ${sourceText(entry.description)}`));
-              content.append(more);
+          for (const [label,value] of [['Board',source.board],['Mode',source.mode],['Validity',source.validTill ? displayDate(source.validTill) : null],['Batch ID',batch.batchId]])
+            if (value) moreBody.append(node('p','',`${label}: ${value}`));
+          if (item.changedAt) moreBody.append(node('p','muted small',`Last catalog change: ${observed(item.changedAt)}`));
+          const snapshot = item.planSnapshot;
+          if (!snapshot || snapshot.status === 'unavailable') featuresBody.append(node('p', 'batch-warning', 'Plan details are not available in the latest sync.'));
+          else {
+            featuresBody.append(node('p', 'muted small', `${snapshot.status === 'stale' ? 'Previous plan data; latest refresh failed.' : 'Public plan snapshot.'}${snapshot.observedAt ? ` Observed ${observed(snapshot.observedAt)}.` : ''} Amounts are rounded to two decimal places. Confirm on the source before advising students.`));
+            if (!Array.isArray(snapshot.plans) || !snapshot.plans.length) featuresBody.append(node('p', '', 'No plans were listed in this public response.'));
+            for (const plan of Array.isArray(snapshot.plans) ? snapshot.plans : []) {
+              if (!plan || typeof plan !== 'object') continue;
+              const card = node('section', 'batch-plan');
+              card.append(node('h3', '', planName(plan)));
+              card.append(node('p', 'plan-price', `Advertised total: ${displayMoney(plan.total, plan.currency)}`));
+              if (plan.price !== null && plan.price !== undefined) card.append(node('p', 'muted small', `Listed price: ${displayMoney(plan.price, plan.currency)}`));
+              if (conflictingPrice(plan.priceAfterDiscount, plan.total))
+                card.append(node('p', 'batch-warning', `Other source price after discount: ${displayMoney(plan.priceAfterDiscount, plan.currency)}. It differs from the advertised total; verify on the source.`));
+              if (typeof plan.status === 'string' && plan.status) card.append(node('p', 'muted small', `Source status: ${plan.status}`));
+              const features = planFeatures(plan.tableItems);
+              if (features.length) {
+                const featureDetails=node('details','plan-features'); featureDetails.append(node('summary','',`Plan features (${features.length})`));
+                for (const [flag,label] of [[true,'Included'],[false,'Not included'],[null,'Inclusion not specified']]) {
+                  const entries=features.filter(feature=>feature.included===flag); if (!entries.length) continue;
+                  featureDetails.append(node('h4','',label)); const list=node('ul','plan-feature-list');
+                  for (const feature of entries) list.append(node('li','',feature.description ? `${feature.label} ? ${feature.description}` : feature.label));
+                  featureDetails.append(list);
+                }
+                card.append(featureDetails);
+              }
+              const notes=[...new Set([plan.descriptionPointers,plan.description,plan.note,plan.notes,plan.features,plan.benefits,plan.termsAndConditions].flatMap(textNotes))];
+              if (notes.length) { const noteDetails=node('details','plan-notes'); noteDetails.append(node('summary','','Plan notes')); const list=node('ul','plan-feature-list'); for (const note of notes) list.append(node('li','',note)); noteDetails.append(list); card.append(noteDetails); }
+              featuresBody.append(card);
+            }
+            if (Array.isArray(snapshot.comparisonTable)) {
+              const descriptions=snapshot.comparisonTable.flatMap(group => Array.isArray(group?.offering) ? group.offering : []).filter(entry => sourceText(entry?.displayName) && sourceText(entry?.description));
+              if (descriptions.length) { const more=node('details','plan-notes'); more.append(node('summary','','Source feature descriptions')); for (const entry of descriptions) more.append(node('p','',`${sourceText(entry.displayName)}: ${sourceText(entry.description)}`)); featuresBody.append(more); }
             }
           }
         } catch {

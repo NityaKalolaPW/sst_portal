@@ -29,6 +29,12 @@ export function planName(plan) {
   return typeof name === 'string' && name.trim() ? name.trim().replace(/_/g,' ') : 'Plan name not listed';
 }
 
+export function conflictingPrice(afterDiscount, total) {
+  if (afterDiscount == null || total == null || String(afterDiscount).trim() === '' || String(total).trim() === '') return false;
+  const alternate=Number(afterDiscount), advertised=Number(total);
+  return Number.isFinite(alternate) && Number.isFinite(advertised) && alternate > 0 && advertised >= 0 && Math.abs(alternate-advertised) >= 0.005;
+}
+
 export function planFeatures(value) {
   if (value && !Array.isArray(value) && typeof value === 'object') return Object.entries(value)
     .filter(([label,flag]) => label.trim() && typeof flag === 'boolean')

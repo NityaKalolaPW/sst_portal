@@ -50,13 +50,18 @@ def main():
         plan_results = public_catalog.collect_plan_snapshots(list(batches))
         stage = 'detail_collection'
         detail_results = public_catalog.collect_detail_snapshots(list(batches))
+        stage = 'free_content_collection'
+        free_results = public_catalog.collect_free_content_snapshots(list(batches))
         for bid, batch in batches.items():
             batch['planSnapshot'] = plan_results[bid]
             batch['detailSnapshot'] = detail_results[bid]
+            batch['freeContentSnapshot'] = free_results[bid]
         summary['planSnapshotsAvailable'] = sum(p['status'] == 'ok' for p in plan_results.values())
         summary['planSnapshotsUnavailable'] = len(plan_results) - summary['planSnapshotsAvailable']
         summary['detailSnapshotsAvailable'] = sum(p['status'] == 'ok' for p in detail_results.values())
         summary['detailSnapshotsUnavailable'] = len(detail_results) - summary['detailSnapshotsAvailable']
+        summary['freeContentSnapshotsAvailable'] = sum(p['status'] == 'ok' for p in free_results.values())
+        summary['freeContentSnapshotsUnavailable'] = len(free_results) - summary['freeContentSnapshotsAvailable']
         if store:
             stage = 'database_publication'
             summary = store.publish(run_id, batches, summary)
@@ -92,6 +97,7 @@ def main():
             'snapshot_validation': 'snapshot_validation_failed',
             'plan_collection': 'plan_collection_failed',
             'detail_collection': 'detail_collection_failed',
+            'free_content_collection': 'free_content_collection_failed',
             'database_publication': 'database_publication_failed',
         }.get(stage, type(error).__name__)
         if store and started:

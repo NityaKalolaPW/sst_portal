@@ -57,7 +57,10 @@ function createHandler({config = process.env, fetcher = fetch} = {}) {
       if (body.length > 65536) return reply(413, 'Request too large');
     }
     try {
-      const upstream = await fetcher(target, {method: req.method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(25000)});
+      // Render Free may need time to start after idle. Only the read-only
+      // sign-in configuration request gets the longer startup window.
+      const timeout = req.method === 'GET' && target.pathname === '/api/auth/config' ? 70000 : 25000;
+      const upstream = await fetcher(target, {method: req.method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(timeout)});
       if (upstream.status >= 300 && upstream.status < 400) {
         const location = upstream.headers.get('location');
         const allowedAuthReturn = upstream.status === 303 && req.method === 'POST' && target.pathname === '/api/auth/google/complete'

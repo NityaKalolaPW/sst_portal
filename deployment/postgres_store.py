@@ -279,7 +279,7 @@ class PostgresStore:
             raise ValueError('Invalid batch ID')
         with self.connection() as db:
             return db.execute('''SELECT batch_id AS "batchId",name,
-                payload->'planSnapshot' AS "planSnapshot", payload->'detailSnapshot' AS "detailSnapshot", payload->>'description' AS description,
+                payload->'planSnapshot' AS "planSnapshot", payload->'detailSnapshot' AS "detailSnapshot", payload->'freeContentSnapshot' AS "freeContentSnapshot", payload->>'description' AS description,
                 payload->>'shortDescription' AS "shortDescription", payload->>'sourceUrl' AS "sourceUrl",
                 payload->>'sourceObservedAt' AS "sourceObservedAt", changed_at AS "changedAt"
                 FROM sst_connect.catalog_batches WHERE batch_id=%s AND

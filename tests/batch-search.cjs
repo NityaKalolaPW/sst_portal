@@ -5,7 +5,7 @@ const vm = require('node:vm');
 (async () => {
   const elements = new Map(), timers = new Map(), requests = [], pending = [];
   let timerId = 0;
-  const el = () => ({value:'', hidden:false, textContent:'', children:[], dataset:{}, classList:{add(){},remove(){}},
+  const el = tag => ({tag,value:'', hidden:false, textContent:'', children:[], dataset:{}, classList:{add(){},remove(){}},
     listeners:{}, addEventListener(name,fn){this.listeners[name]=fn;}, setAttribute(){}, removeAttribute(){},
     replaceChildren(...children){this.children=children;}, append(...children){this.children.push(...children);}, add(){}, close(){}});
   const document = {querySelector(s){if (!elements.has(s)) elements.set(s,el());return elements.get(s);},
@@ -14,6 +14,7 @@ const vm = require('node:vm');
     location:{hash:''}, window:{addEventListener(){},dispatchEvent(){}},
     setTimeout(fn,delay){const id=++timerId;timers.set(id,{fn,delay});return id;},clearTimeout(id){timers.delete(id);},
     fetch(path, options){requests.push({path,options});return new Promise(resolve=>pending.push(resolve));}};
+  Object.assign(context, await import('../src/batch-display.mjs'));
   let source=fs.readFileSync('src/app.js','utf8').replace(/^import .*;\s*$/gm,'');
   source='let sessionUser = null; globalThis.signIn = () => { sessionUser = {id:1}; };\n'+source;
   context.filterRecords=()=>[];
@@ -39,5 +40,23 @@ const vm = require('node:vm');
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(document.querySelector('#batch-status').textContent,newest);
   assert.equal(requests.filter(r=>r.path.startsWith('/api/catalog/status')).length,0);
+  input.value='batch'; input.listeners.input({isComposing:false});
+  timer=[...timers.values()][0]; timers.clear(); timer.fn();
+  pending[2](response({items:[{batchId:'a'.repeat(24),name:'Synthetic batch',fee:{total:100},exam:[],categories:[]}],total:1}));
+  await new Promise(resolve=>setImmediate(resolve));
+  const article=document.querySelector('#batch-results').children[0];
+  const details=article.children.find(child=>child.className==='batch-plan-details');
+  details.open=true;
+  const loading=details.listeners.toggle();
+  pending[3](response({detailSnapshot:{status:'ok',data:{},sections:{subjects:[{name:'Physics',teachers:[{name:'Asha',subject:'Physics'}],schedules:[]}]}},
+    freeContentSnapshot:{status:'ok',items:[{title:'Sample demo'}]},planSnapshot:{status:'ok',plans:[{title:'Regular',total:1499,price:3000,priceAfterDiscount:0,tableItems:{Notes:true}}]}}));
+  await loading;
+  const content=details.children[1];
+  assert.deepEqual(content.children.map(child=>child.children[0].textContent),['Features','About','Schedule','Teachers','Free Content','More Details']);
+  const features=content.children[0].children[1];
+  const plan=features.children.find(child=>child.className==='batch-plan');
+  assert.equal(plan.children.some(child=>child.className==='batch-warning'),false);
+  assert.match(content.children[3].children[1].children[0].textContent,/Asha/);
+  assert.match(content.children[4].children[1].children[0].children[0].textContent,/Sample demo/);
   console.log('Live batch search debounce, cancellation and stale response checks passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

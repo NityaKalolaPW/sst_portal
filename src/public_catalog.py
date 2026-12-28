@@ -55,7 +55,8 @@ def safe_url(url):
         if p.query:raise ValueError('Unexpected website query')
     elif p.hostname=='api.penpencil.co':
         if not (p.path=='/gcms-svc/public/batch/list' or re.fullmatch(r'/v3/batches/[0-9a-f]{24}/details',p.path)
-                or re.fullmatch(r'/v3/public/batch-service/batch-plans/[0-9a-f]{24}/compare-plans',p.path)):
+                or re.fullmatch(r'/v3/public/batch-service/batch-plans/[0-9a-f]{24}/compare-plans',p.path)
+                or re.fullmatch(r'/v3/public/batch-service/batch-subject-schedules/batch/[0-9a-f]{24}/demo-videos',p.path)):
             raise ValueError('Unexpected public API path')
     else:raise ValueError('Unexpected host')
     if re.match(r'^/(?:study(?:-v2)?|practice(?:-v2)?|question-answer)(?:/|$)',p.path):
@@ -73,12 +74,12 @@ class Redirects(HTTPRedirectHandler):
 opener=build_opener(Redirects())
 
 
-def get(url):
+def get(url, cache_response=True):
     global next_request
     safe_url(url)
     key=sha256(url.encode()).hexdigest()
     body=CACHE/(key+'.bin'); meta=CACHE/(key+'.json')
-    if body.exists() and meta.exists():
+    if cache_response and body.exists() and meta.exists():
         with lock:stats['cached']+=1
         return body.read_bytes(),json.loads(meta.read_text())
     for attempt in range(5):
@@ -94,7 +95,8 @@ def get(url):
                 if len(raw)>16_000_000:raise ValueError('Response size exceeds bound')
                 observation={'url':url,'finalUrl':response.url,'status':response.status,
                              'observedAt':datetime.now(timezone.utc).isoformat(),'sha256':sha256(raw).hexdigest(),'bytes':len(raw)}
-            body.write_bytes(raw);meta.write_text(json.dumps(observation),encoding='utf-8')
+            if cache_response:
+                body.write_bytes(raw);meta.write_text(json.dumps(observation),encoding='utf-8')
             with lock:stats['network']+=1;stats['bytes']+=len(raw)
             return raw,observation
         except HTTPError as error:
@@ -108,8 +110,8 @@ def get(url):
             raise
 
 
-def api(url):
-    raw,meta=get(url)
+def api(url, cache_response=True):
+    raw,meta=get(url, cache_response=cache_response)
     data=json.loads(raw,parse_float=Decimal)
     if data.get('success') is not True:raise ValueError('Public API did not return success')
     return data.get('data'),meta
@@ -329,6 +331,35 @@ def collect_plan_snapshots(batch_ids):
     return results
 
 
+def public_subject_sections(data):
+    subjects = []
+    for subject in data.get('subjects', []) if isinstance(data.get('subjects'), list) else []:
+        if not isinstance(subject, dict):
+            continue
+        name = subject.get('subject') or subject.get('name')
+        name = plain(name) if isinstance(name, str) else ''
+        teachers = []
+        for teacher in subject.get('teacherIds', []) if isinstance(subject.get('teacherIds'), list) else []:
+            if not isinstance(teacher, dict):
+                continue
+            teacher_name = ' '.join(plain(teacher[k]) for k in ('firstName','lastName') if isinstance(teacher.get(k), str)).strip()
+            if teacher_name:
+                teachers.append({'name':teacher_name, 'subject':plain(teacher['subject']) if isinstance(teacher.get('subject'),str) else None})
+        schedules = []
+        for key in ('schedules','batchDescriptionSchedules'):
+            for entry in subject.get(key, []) if isinstance(subject.get(key), list) else []:
+                if isinstance(entry, str) and entry.strip(): schedules.append({'description':plain(entry)})
+                elif isinstance(entry, dict):
+                    row = {k:entry[k] for k in ('day','days','startTime','endTime','startDate','endDate','description','timezone')
+                           if isinstance(entry.get(k), (str, int, float)) and not isinstance(entry.get(k), bool)}
+                    if isinstance(entry.get('days'),list):
+                        row['days']=[x for x in entry['days'] if isinstance(x,str) and x.strip()]
+                    if row: schedules.append(row)
+        if name or teachers or schedules:
+            subjects.append({'name':name, 'teachers':teachers, 'schedules':schedules})
+    return {'subjects':subjects}
+
+
 def collect_detail_snapshots(batch_ids):
     def fetch(bid):
         try:
@@ -337,7 +368,7 @@ def collect_detail_snapshots(batch_ids):
                 raise ValueError('Unexpected batch detail identity')
             value = normalized_batch({'batch':data, 'sourceUrl':meta['url'],
                                       'observedAt':meta['observedAt'], 'groups':[]})
-            return bid, {'status':'ok', 'observedAt':meta['observedAt'],
+            return bid, {'status':'ok', 'observedAt':meta['observedAt'], 'sections':public_subject_sections(data),
                          'data':json.loads(json.dumps(value, ensure_ascii=False, default=str))}
         except Exception as error:
             return bid, {'status':'unavailable', 'error':type(error).__name__}
@@ -349,6 +380,35 @@ def collect_detail_snapshots(batch_ids):
             results[bid] = result
             if len(results) % 100 == 0 or len(results) == len(batch_ids):
                 print(f'DETAILS completed={len(results)}/{len(batch_ids)} unavailable={sum(v["status"] != "ok" for v in results.values())}', flush=True)
+    return results
+
+
+def collect_free_content_snapshots(batch_ids):
+    def fetch(bid):
+        try:
+            # The upstream payload can contain meeting metadata; keep it in
+            # memory only and persist solely the projected public fields.
+            data, meta = api(API + '/v3/public/batch-service/batch-subject-schedules/batch/' + bid + '/demo-videos', cache_response=False)
+            if not isinstance(data, list) or len(data) > 1000 or any(not isinstance(item, dict) for item in data):
+                raise ValueError('Unexpected public demo response')
+            items=[]
+            for item in data:
+                video=item.get('videoDetails') if isinstance(item.get('videoDetails'),dict) else {}
+                title=item.get('topic') or video.get('name')
+                if isinstance(title,str) and title.strip():
+                    items.append({'title':plain(title), 'duration':video.get('duration') if isinstance(video.get('duration'),str) else None,
+                                  'startTime':item.get('startTime') if isinstance(item.get('startTime'),str) else None})
+            items.sort(key=lambda item:(item['title'], item['startTime'] or '', item['duration'] or ''))
+            return bid, {'status':'ok','observedAt':meta['observedAt'],'items':items}
+        except Exception as error:
+            return bid, {'status':'unavailable','error':type(error).__name__}
+    results={}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pending=[pool.submit(fetch,bid) for bid in batch_ids]
+        for future in as_completed(pending):
+            bid,result=future.result(); results[bid]=result
+            if len(results)%100==0 or len(results)==len(batch_ids):
+                print(f'FREE_CONTENT completed={len(results)}/{len(batch_ids)} unavailable={sum(v["status"] != "ok" for v in results.values())}',flush=True)
     return results
 
 

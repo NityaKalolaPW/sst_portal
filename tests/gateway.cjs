@@ -16,6 +16,13 @@ async function main(){
  assert(fs.existsSync('api/gateway.js'));
  let sent;
  const handler=createHandler({config,fetcher:async(url,options)=>{sent={url:String(url),options};return new Response(JSON.stringify({ok:true}),{status:200,headers:{'Content-Type':'application/json','Set-Cookie':'__Host-sst_session=synthetic; Secure; HttpOnly; Path=/'}});}});
+ const originalTimeout=AbortSignal.timeout;const timeouts=[];
+ try {
+   AbortSignal.timeout=ms=>{timeouts.push(ms);return originalTimeout(ms);};
+   await invoke(handler,{url:'/api/auth/config'});
+   await invoke(handler,{url:'/api/session'});
+ } finally { AbortSignal.timeout=originalTimeout; }
+ assert.deepEqual(timeouts,[70000,25000]);
  let result=await invoke(handler,{method:'POST',url:'/api/issues?q=synthetic',headers:{origin:'https://synthetic-workspace.example',cookie:'synthetic-cookie','content-type':'application/json','x-sst-request':'1','x-sst-proxy-secret':'client-controlled','authorization':'not-forwarded'},body:{title:'Synthetic'}});
  assert.equal(result.status,200);assert.equal(sent.url,config.SST_API_ORIGIN+'/api/issues?q=synthetic');
  assert.equal(sent.options.headers['X-SST-Proxy-Secret'],config.SST_PROXY_SECRET);

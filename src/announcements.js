@@ -48,7 +48,18 @@ async function prepareGoogleSignIn() {
     ? 'Only @pw.live Google accounts are allowed to sign in.'
     : returnError === 'SignInFailed' ? 'Google sign-in could not be completed. Please retry.' : 'Preparing Google sign-in…';
   try {
-    const config = await api('/api/auth/config');
+    if (!returnError) status.textContent = 'Connecting to the workspace. If it was idle, startup may take a minute.';
+    let config;
+    const connectionStarted = Date.now();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { config = await api('/api/auth/config'); break; }
+      catch (error) {
+        if (user || version !== signInGeneration) return;
+        if (attempt === 2 || Date.now() - connectionStarted >= 65000 || (error.status && ![502,503,504].includes(error.status))) throw error;
+        status.textContent = 'Starting the workspace service. Please wait…';
+        await new Promise(resolve => setTimeout(resolve, 2500));
+      }
+    }
     if (user || version !== signInGeneration) return;
     if (!config.googleEnabled) {
       status.textContent = 'PW Google sign-in is not configured yet. Ask your workspace administrator to complete Google login setup, or use your private access link.';
@@ -134,8 +145,10 @@ async function api(path, payload) {
   const response = await fetch(path, options);
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.toLowerCase().includes('application/json')) {
-    throw new Error(response.ok ? 'The workspace API returned an invalid response. Please retry.'
+    const error = new Error(response.ok ? 'The workspace API returned an invalid response. Please retry.'
       : `The workspace service is temporarily unavailable (HTTP ${response.status}). Please retry.`);
+    error.status = response.status;
+    throw error;
   }
   let data;
   try { data = await response.json(); }

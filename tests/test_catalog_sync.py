@@ -94,6 +94,52 @@ class CatalogSyncTests(unittest.TestCase):
         fresh['detailSnapshot']['data']['description']='Changed note'
         self.assertNotEqual(payload_hash(prior),payload_hash(fresh))
 
+    def test_subject_sections_only_include_public_teacher_and_schedule_fields(self):
+        data={'subjects':[{'subject':'Physics','teacherIds':[{'firstName':'Asha','lastName':'Shah',
+            'subject':'Physics','email':'private@example.test'}],
+            'schedules':[{'day':'Monday','startTime':'10:00','meetingPassword':'private'}]}]}
+        sections=public_catalog.public_subject_sections(data)
+        self.assertEqual(sections['subjects'][0]['teachers'],[{'name':'Asha Shah','subject':'Physics'}])
+        self.assertEqual(sections['subjects'][0]['schedules'],[{'day':'Monday','startTime':'10:00'}])
+        self.assertNotIn('private',json.dumps(sections))
+
+    def test_free_content_projects_titles_without_sensitive_or_video_urls(self):
+        demo=[{'topic':'Sample demo','startTime':'2026-01-01T10:00:00Z','meetingPassword':'secret',
+               'videoDetails':{'name':'Demo','duration':'01:30','videoUrl':'https://example.test/private'}}]
+        with patch.object(public_catalog,'api',return_value=(demo,{'observedAt':self.now.isoformat()})):
+            result=public_catalog.collect_free_content_snapshots([self.bid])[self.bid]
+        self.assertEqual(result['status'],'ok')
+        self.assertEqual(result['items'][0]['title'],'Sample demo')
+        self.assertEqual(result['items'][0]['duration'],'01:30')
+        self.assertNotIn('secret',json.dumps(result))
+        self.assertNotIn('example.test',json.dumps(result))
+
+    def test_free_content_raw_response_is_not_cached(self):
+        class Response:
+            status=200
+            url='https://api.penpencil.co/v3/public/batch-service/batch-subject-schedules/batch/' + 'a'*24 + '/demo-videos'
+            def __enter__(self): return self
+            def __exit__(self,*args): return False
+            def read(self,limit): return b'{"success":true,"data":[],"meetingPassword":"synthetic"}'
+        with patch.object(public_catalog,'CACHE',self.path), patch.object(public_catalog,'next_request',0), \
+             patch.object(public_catalog.opener,'open',return_value=Response()):
+            data,_=public_catalog.api(Response.url,cache_response=False)
+        self.assertEqual(data,[])
+        self.assertEqual(list(self.path.iterdir()),[])
+
+    def test_section_alerts_start_after_baseline_and_ignore_failed_free_fetch(self):
+        prior={'name':'Batch','detailSnapshot':{'status':'ok','data':{}},
+               'freeContentSnapshot':{'status':'ok','items':[{'title':'Demo'}]}}
+        new=copy.deepcopy(prior)
+        new['detailSnapshot']['sections']={'subjects':[{'name':'Physics'}]}
+        new['freeContentSnapshot']={'status':'unavailable'}
+        retained,stale=preserve_failed_snapshot(new,prior,'freeContentSnapshot','items',list)
+        self.assertTrue(stale)
+        self.assertEqual(batch_changes(prior,retained),[])
+        after=copy.deepcopy(new)
+        after['freeContentSnapshot']={'status':'ok','items':[{'title':'New demo'}]}
+        self.assertEqual(batch_changes(retained,after)[0]['field'],'freeContent')
+
     def test_alerts_capture_plan_price_notes_and_listing_changes(self):
         before={'name':'Batch','sourceObservedAt':'yesterday','fee':{'total':100},
             'planSnapshot':{'status':'ok','observedAt':'old','plans':[{'_id':'plan1','total':100,'descriptionPointers':['old note']}]}}
