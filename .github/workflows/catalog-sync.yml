@@ -1,8 +1,8 @@
 name: PW public catalog sync
 on:
   schedule:
-    # 00:30 UTC = 06:00 IST. GitHub schedules can be delayed.
-    - cron: '30 0 * * *'
+    # 22:45 UTC = 04:15 IST on the following day. GitHub schedules can be delayed.
+    - cron: '45 22 * * *'
   workflow_dispatch:
 permissions:
   contents: read
