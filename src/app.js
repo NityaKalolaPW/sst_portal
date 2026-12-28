@@ -13,6 +13,9 @@ let directoryGeneration = 0;
 const batchPageSize = 50;
 let batchOffset = 0;
 let batchRequest = 0;
+let batchSearchTimer;
+let batchSearchController;
+let catalogStatusRequest = 0;
 
 function node(tag, className, value) {
   const el = document.createElement(tag);
@@ -148,7 +151,7 @@ function navigate() {
     batches: ['Batch details', 'Search the public catalog.', 'Find a batch and check its listed details.']}[selectedView];
   ['#breadcrumb', '#page-title', '#page-description'].forEach((id, i) => $(id).textContent = config[i]);
   document.querySelectorAll('[data-view]').forEach(a => { if (a.dataset.view === selectedView) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  if (selectedView === 'batches') { loadBatches(); return; }
+  if (selectedView === 'batches') { loadBatches(); loadCatalogStatus(); return; }
   if (['updates','users'].includes(selectedView)) return;
   elements.group.replaceChildren(new Option('All groups', ''));
   const base = selectedView === 'forms' ? directory.forms : selectedView === 'escalations' ? directory.escalations : [...directory.forms, ...directory.escalations];
@@ -169,13 +172,16 @@ window.addEventListener('hashchange', navigate);
 navigate();
 
 async function loadBatches() {
+  clearTimeout(batchSearchTimer);
+  batchSearchController?.abort();
+  const controller = new AbortController();
+  batchSearchController = controller;
   const request = ++batchRequest;
   $('#batch-status').textContent = 'Loading active batches…';
   $('#batch-results').replaceChildren();
-  loadCatalogStatus(request);
   const params = new URLSearchParams({q: $('#batch-search').value.trim(), offset: String(batchOffset)});
   try {
-    const response = await fetch(`/api/batches?${params}`, {cache: 'no-store'});
+    const response = await fetch(`/api/batches?${params}`, {cache: 'no-store', signal: controller.signal});
     if (request !== batchRequest) return;
     if (response.status === 401) { $('#batch-status').textContent = 'Sign in with your PW account to view batches.'; return; }
     if (!response.ok) throw new Error('Unavailable');
@@ -297,15 +303,16 @@ async function loadBatches() {
     });
     $('#batch-results').replaceChildren(...cards);
   } catch {
-    if (request === batchRequest) $('#batch-status').textContent = 'Batch catalog could not be loaded. Please try again.';
+    if (request === batchRequest && !controller.signal.aborted) $('#batch-status').textContent = 'Batch catalog could not be loaded. Please try again.';
   }
 }
-async function loadCatalogStatus(request) {
+async function loadCatalogStatus() {
+  const request = ++catalogStatusRequest;
   try {
     const response = await fetch('/api/catalog/status', {cache: 'no-store'});
-    if (request !== batchRequest || !response.ok) return;
+    if (request !== catalogStatusRequest || !response.ok) return;
     const status = await response.json();
-    if (request !== batchRequest) return;
+    if (request !== catalogStatusRequest) return;
     const last = status.lastSuccess;
     const latest = status.latestAttempt;
     if (!last) {
@@ -319,10 +326,25 @@ async function loadCatalogStatus(request) {
     const note = latest?.status === 'failed' ? ' Latest attempt failed; showing the previous successful snapshot.' : '';
     $('#catalog-sync-status').textContent = `Last successful sync: ${observed(last.finishedAt)} · ${count} active batches.${note}`;
   } catch {
-    if (request === batchRequest) $('#catalog-sync-status').textContent = 'Catalog sync status is temporarily unavailable.';
+    if (request === catalogStatusRequest) $('#catalog-sync-status').textContent = 'Catalog sync status is temporarily unavailable.';
   }
 }
 $('#batch-search-button').addEventListener('click', () => { batchOffset = 0; loadBatches(); });
+$('#batch-search').addEventListener('input', event => {
+  clearTimeout(batchSearchTimer);
+  batchRequest += 1;
+  batchSearchController?.abort();
+  batchOffset = 0;
+  $('#batch-results').replaceChildren();
+  $('#batch-status').textContent = 'Searching batches…';
+  $('#batch-page').textContent = '';
+  $('#batch-prev').hidden = $('#batch-next').hidden = true;
+  if (!event.isComposing) batchSearchTimer = setTimeout(() => { if (sessionUser) loadBatches(); }, 350);
+});
+$('#batch-search').addEventListener('compositionend', () => {
+  clearTimeout(batchSearchTimer);
+  batchSearchTimer = setTimeout(() => { if (sessionUser) loadBatches(); }, 350);
+});
 window.addEventListener('sst:open-batch', event => {
   if (!sessionUser || typeof event.detail !== 'string' || !/^[0-9a-f]{24}$/.test(event.detail)) return;
   $('#batch-search').value = event.detail;
@@ -350,7 +372,10 @@ try {
 navigate();
 }
 window.addEventListener('sst:session',()=>{
+  clearTimeout(batchSearchTimer);
+  batchSearchController?.abort();
   batchRequest += 1;
+  catalogStatusRequest += 1;
   $('#batch-results').replaceChildren();
   $('#batch-status').textContent = '';
   $('#catalog-sync-status').textContent = '';

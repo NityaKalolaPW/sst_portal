@@ -252,10 +252,13 @@ class PostgresStore:
             raise ValueError('Invalid batch page')
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError('Invalid batch page size')
-        terms=[term.casefold() for term in query.split()]
+        # Split punctuation so "IIT-JEE", "iit jee" and partial words work
+        # the same way. Search only user-facing fields, not the large plan JSON.
+        terms=re.findall(r'[^\W_]+', query.lower(), flags=re.UNICODE)
         predicates=["last_seen_run=(SELECT id FROM sst_connect.catalog_sync_runs WHERE status='success' ORDER BY finished_at DESC LIMIT 1)"];params=[]
+        searchable = "regexp_replace(lower(concat_ws(' ',batch_id,name,payload->>'batchName',payload->>'primaryExam',(payload->'exam')::text,'class',payload->>'class',payload->>'language',payload->>'mode',payload->>'board',(payload->'catalogCategories')::text)), '[^[:alnum:]]+', ' ', 'g')"
         for term in terms:
-            predicates.append("strpos(lower(payload::text),%s)>0")
+            predicates.append(f"strpos({searchable},%s)>0")
             params.append(term)
         where=' AND '.join(predicates) if predicates else 'TRUE'
         with self.connection() as db:

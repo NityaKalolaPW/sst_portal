@@ -38,7 +38,7 @@
 
       <section id="batches-view" aria-labelledby="batches-title" hidden>
         <div class="intro"><div><div class="eyebrow">PUBLIC CATALOG</div><h1 id="batches-title">Batch details</h1><p>Search active batches found in PW’s public catalog.</p></div><div class="read-only">Read only · source status: Active</div></div>
-        <div class="search-panel batch-search"><label for="batch-search">Search by batch, exam, class or language</label><div class="batch-search-row"><input id="batch-search" type="search" maxlength="120" placeholder="Try Arjuna, NEET, Class 11…"><button id="batch-search-button" class="publish-button" type="button">Search</button></div></div>
+        <div class="search-panel batch-search"><label for="batch-search">Search by batch, exam, class or language</label><div class="batch-search-row"><input id="batch-search" type="search" maxlength="120" placeholder="Try Arjuna, NEET, Class 11…" aria-describedby="batch-search-hint"><button id="batch-search-button" class="publish-button" type="button">Search</button></div><p id="batch-search-hint" class="muted small">Results update as you type. Use Previous and Next to see all matches.</p></div>
         <p id="catalog-sync-status" class="catalog-sync-status" role="status" aria-live="polite">Checking catalog sync status…</p>
         <p id="batch-status" class="update-status" role="status" aria-live="polite"></p>
         <div id="batch-results" class="batch-results"></div>
