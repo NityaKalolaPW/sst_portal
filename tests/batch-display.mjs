@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import {displayMoney, displayDate, sourceText, planName, planFeatures, textNotes, metadataParts} from '../src/batch-display.mjs';
 
-assert.equal(displayMoney(999.1999999999998, 'INR'), 'INR 999.20');
-assert.equal(displayMoney(999.1999999999998, null), '999.20 (currency not specified)');
+assert.equal(displayMoney(999.1999999999998, 'INR'), '₹999.20');
+assert.equal(displayMoney(999.1999999999998, null), '₹999.20');
+assert.equal(displayMoney(12.5, 'USD'), 'USD 12.50');
 for (const invalid of [null, '', [], {}, false, 'bad', -1]) assert.equal(displayMoney(invalid, 'INR'), 'Not listed');
 assert.match(displayDate('2026-06-04T00:00:00.000Z'), /4 Jun 2026.*IST/);
 assert.match(displayDate('2026-02-30'), /Invalid source date/);

@@ -11,7 +11,8 @@ export function displayMoney(value, currency) {
   const number = Number(value);
   if (!Number.isFinite(number) || number < 0) return 'Not listed';
   const formatted = new Intl.NumberFormat('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}).format(number);
-  return typeof currency === 'string' && currency.trim() ? `${currency.trim()} ${formatted}` : `${formatted} (currency not specified)`;
+  const code = typeof currency === 'string' ? currency.trim() : '';
+  return !code || code.toUpperCase() === 'INR' ? `₹${formatted}` : `${code} ${formatted}`;
 }
 
 export function displayDate(value) {
