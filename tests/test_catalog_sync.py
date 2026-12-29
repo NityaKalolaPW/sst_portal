@@ -103,6 +103,22 @@ class CatalogSyncTests(unittest.TestCase):
         self.assertEqual(sections['subjects'][0]['schedules'],[{'day':'Monday','startTime':'10:00'}])
         self.assertNotIn('private',json.dumps(sections))
 
+    def test_subject_sections_project_public_faculty_names_and_lecture_counts(self):
+        data={'batchSubjects':[{'subjectName':'Physics','lectureCount':17,
+            'teachers':[{'name':'Pawan Kumar Pandey Sir','email':'private@example.test'}]}],
+            'batchDescriptionSchedules':[{'description':'Two classes per day','password':'private'}]}
+        sections=public_catalog.public_subject_sections(data)
+        self.assertEqual(sections['subjects'][0]['name'],'Physics')
+        self.assertEqual(sections['subjects'][0]['lectureCount'],17)
+        self.assertEqual(sections['subjects'][0]['teachers'],[{'name':'Pawan Kumar Pandey Sir','subject':None}])
+        self.assertEqual(sections['schedules'],[{'description':'Two classes per day'}])
+        self.assertNotIn('private',json.dumps(sections))
+
+    def test_description_keeps_safe_https_links_for_the_portal(self):
+        html='<p>Open <a href="https://tracker360.pw.live/">Tracker 360</a></p><a href="javascript:alert(1)">bad</a>'
+        self.assertEqual(public_catalog.description_links(html),[
+            {'label':'Tracker 360','url':'https://tracker360.pw.live/'}])
+
     def test_free_content_projects_titles_without_sensitive_or_video_urls(self):
         demo=[{'topic':'Sample demo','startTime':'2026-01-01T10:00:00Z','meetingPassword':'secret',
                'videoDetails':{'name':'Demo','duration':'01:30','videoUrl':'https://example.test/private'}}]

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
 from html import unescape, escape
+from html.parser import HTMLParser
 import csv
 import json
 from math import ceil
@@ -287,15 +288,40 @@ def normalized_batch(record):
        'startDate','endDate','classEndDate','registrationStartDate','registrationEndDate','courseYear','examYear',
         'createdAt','updatedAt','byName','batchCode','subExam','stateExam','stream','targetSubject','isSelfLearning','isCombo','comboItems','planCount','isTestingBatch','batchCategoryId','batchCategoryIds',
        'batchPdfUrl','validTill','packValidity','mode','primaryExam','courseType','contentType','isKhazanaEnable','enableMentorship',
-       'isAskSaarthiEnabled','isRecorded','isCrashCourse','isFullYearCourse','isPlanEnabled']
+       'isAskSaarthiEnabled','isRecorded','isCrashCourse','isFullYearCourse','isPlanEnabled',
+       'batchDescription','courseDuration']
     out={k:b.get(k) for k in fields}
-    out.update({'description':plain(b.get('description')) if isinstance(b.get('description'),str) else None,
+    raw_description=b.get('description') if isinstance(b.get('description'),str) else b.get('batchDescription')
+    out.update({'description':plain(raw_description) if isinstance(raw_description,str) else None,
+        'descriptionLinks':description_links(raw_description) if isinstance(raw_description,str) else [],
         'shortDescription':plain(b.get('shortDescription')) if isinstance(b.get('shortDescription'),str) else None,
         'fee':{k:fee.get(k) for k in ('amount','total','price','discount','currency','tax')},
         'sourceUrl':record['sourceUrl'],'sourceObservedAt':record['observedAt'],'groups':record['groups'],
         'subjects':[{'name':s.get('name'),'type':s.get('type')} for s in b.get('subjects',[]) if isinstance(s,dict)],
         'approvalStatus':'unreviewed_public_snapshot','commercialEffectiveFrom':None})
     return out
+
+
+class DescriptionLinks(HTMLParser):
+    """Keep only public link labels and HTTPS destinations from description HTML."""
+    def __init__(self):
+        super().__init__(); self.links=[]; self.href=None; self.label=[]
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() == 'a': self.href=dict(attrs).get('href'); self.label=[]
+    def handle_data(self, data):
+        if self.href is not None: self.label.append(data)
+    def handle_endtag(self, tag):
+        if tag.lower() == 'a' and self.href is not None:
+            href=self.href.strip(); label=plain(' '.join(self.label)) or href
+            parsed=urlsplit(href)
+            if parsed.scheme=='https' and parsed.hostname and not parsed.username and not parsed.password:
+                item={'label':label[:200], 'url':href[:2048]}
+                if item not in self.links: self.links.append(item)
+            self.href=None; self.label=[]
+
+
+def description_links(value):
+    parser=DescriptionLinks(); parser.feed(value); return parser.links[:50]
 
 
 def collect_plan_snapshots(batch_ids):
@@ -333,16 +359,24 @@ def collect_plan_snapshots(batch_ids):
 
 def public_subject_sections(data):
     subjects = []
-    for subject in data.get('subjects', []) if isinstance(data.get('subjects'), list) else []:
+    source_subjects=next((data.get(key) for key in ('subjects','batchSubjects','subjectDetails')
+                          if isinstance(data.get(key),list) and data.get(key)), [])
+    for subject in source_subjects:
         if not isinstance(subject, dict):
             continue
-        name = subject.get('subject') or subject.get('name')
+        name = subject.get('subject') or subject.get('subjectName') or subject.get('name')
         name = plain(name) if isinstance(name, str) else ''
         teachers = []
-        for teacher in subject.get('teacherIds', []) if isinstance(subject.get('teacherIds'), list) else []:
+        teacher_values=next((subject.get(key) for key in ('teacherIds','teachers','faculties','faculty')
+                             if isinstance(subject.get(key),(list,dict))), [])
+        if isinstance(teacher_values,dict): teacher_values=[teacher_values]
+        for teacher in teacher_values:
             if not isinstance(teacher, dict):
                 continue
-            teacher_name = ' '.join(plain(teacher[k]) for k in ('firstName','lastName') if isinstance(teacher.get(k), str)).strip()
+            teacher_name=next((plain(teacher[k]) for k in ('name','fullName','displayName','teacherName')
+                               if isinstance(teacher.get(k),str) and teacher[k].strip()), '')
+            if not teacher_name:
+                teacher_name = ' '.join(plain(teacher[k]) for k in ('firstName','lastName') if isinstance(teacher.get(k), str)).strip()
             if teacher_name:
                 teachers.append({'name':teacher_name, 'subject':plain(teacher['subject']) if isinstance(teacher.get('subject'),str) else None})
         schedules = []
@@ -355,9 +389,22 @@ def public_subject_sections(data):
                     if isinstance(entry.get('days'),list):
                         row['days']=[x for x in entry['days'] if isinstance(x,str) and x.strip()]
                     if row: schedules.append(row)
-        if name or teachers or schedules:
-            subjects.append({'name':name, 'teachers':teachers, 'schedules':schedules})
-    return {'subjects':subjects}
+        row={'name':name, 'teachers':teachers, 'schedules':schedules}
+        for key in ('lectureCount','lecturesCount','totalLectures','totalLectureCount','classCount','totalClasses'):
+            value=subject.get(key)
+            if isinstance(value,(int,float)) and not isinstance(value,bool) and value>=0:
+                row['lectureCount']=int(value); break
+        if name or teachers or schedules or 'lectureCount' in row: subjects.append(row)
+    root_schedules=[]
+    for key in ('schedules','batchDescriptionSchedules'):
+        for entry in data.get(key,[]) if isinstance(data.get(key),list) else []:
+            if isinstance(entry,str) and entry.strip(): root_schedules.append({'description':plain(entry)})
+            elif isinstance(entry,dict):
+                row={k:entry[k] for k in ('day','days','startTime','endTime','startDate','endDate','description','timezone')
+                     if isinstance(entry.get(k),(str,int,float)) and not isinstance(entry.get(k),bool)}
+                if isinstance(entry.get('days'),list): row['days']=[x for x in entry['days'] if isinstance(x,str) and x.strip()]
+                if row: root_schedules.append(row)
+    return {'subjects':subjects, 'schedules':root_schedules}
 
 
 def collect_detail_snapshots(batch_ids):
@@ -396,8 +443,15 @@ def collect_free_content_snapshots(batch_ids):
                 video=item.get('videoDetails') if isinstance(item.get('videoDetails'),dict) else {}
                 title=item.get('topic') or video.get('name')
                 if isinstance(title,str) and title.strip():
-                    items.append({'title':plain(title), 'duration':video.get('duration') if isinstance(video.get('duration'),str) else None,
-                                  'startTime':item.get('startTime') if isinstance(item.get('startTime'),str) else None})
+                    entry={'title':plain(title), 'duration':video.get('duration') if isinstance(video.get('duration'),str) else None,
+                           'startTime':item.get('startTime') if isinstance(item.get('startTime'),str) else None}
+                    subject=item.get('subject') or item.get('subjectName')
+                    if isinstance(subject,dict): subject=subject.get('name') or subject.get('subject')
+                    if isinstance(subject,str) and subject.strip(): entry['subject']=plain(subject)
+                    teacher=item.get('teacherName')
+                    if isinstance(teacher,dict): teacher=teacher.get('name') or teacher.get('fullName')
+                    if isinstance(teacher,str) and teacher.strip(): entry['teacherName']=plain(teacher)
+                    items.append(entry)
             items.sort(key=lambda item:(item['title'], item['startTime'] or '', item['duration'] or ''))
             return bid, {'status':'ok','observedAt':meta['observedAt'],'items':items}
         except Exception as error:

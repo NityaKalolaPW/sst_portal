@@ -238,34 +238,54 @@ async function loadBatches() {
           const source = detail?.data || item;
           const descriptions = [...new Set([source.shortDescription, source.description, item.shortDescription, item.description].map(sourceText).filter(Boolean))];
           const sectionSubjects = Array.isArray(detail?.sections?.subjects) ? detail.sections.subjects : [];
+          const rootSchedules = Array.isArray(detail?.sections?.schedules) ? detail.sections.schedules : [];
           const oldSubjects = Array.isArray(source.subjects) ? source.subjects.map(subject => typeof subject?.name === 'string' ? subject.name.trim() : '').filter(Boolean) : [];
           const subjects = sectionSubjects.map(subject => subject.name).filter(Boolean);
           if (subjects.length || oldSubjects.length) aboutBody.append(node('p', '', `Subjects: ${[...new Set(subjects.length ? subjects : oldSubjects)].join(', ')}`));
+          const additionalDetails = [];
           for (const text of descriptions) {
-            const paragraphs = text.split(/\s+(?=\d{2}\.\s)/);
-            if (paragraphs.length > 1) {
-              const list = node('ul', 'batch-description-list');
-              for (const paragraph of paragraphs) list.append(node('li', '', paragraph));
-              aboutBody.append(list);
-            } else aboutBody.append(node('p', 'batch-description', text));
+            const firstNumbered = text.search(/(?:^|\s)(?:[-•]\s*)?\d{1,2}\.\s+/);
+            const aboutText = firstNumbered < 0 ? text : text.slice(0, firstNumbered).trim();
+            if (aboutText) aboutBody.append(node('p', 'batch-description', aboutText));
+            if (firstNumbered >= 0) additionalDetails.push(...text.slice(firstNumbered).trim().split(/\s+(?=(?:[-•]\s*)?\d{1,2}\.\s+)/).map(value => value.replace(/^[-•]\s*/, '').trim()).filter(Boolean));
           }
+          for (const link of Array.isArray(source.descriptionLinks) ? source.descriptionLinks : [])
+            if (link?.label && link?.url) aboutBody.append(external(link.label, link.url));
           if (!descriptions.length && !subjects.length && !oldSubjects.length) aboutBody.append(node('p','muted small','Batch description is not available in this snapshot.'));
-          scheduleBody.append(node('p','',`Starts: ${displayDate(batch.startDate)}`), node('p','',`Ends: ${displayDate(batch.endDate)}`), node('p','',`Registration ends: ${displayDate(batch.registrationEndDate)}`));
+          scheduleBody.append(node('p','',`Batch starts: ${displayDate(batch.startDate)}`), node('p','',`Batch access ends: ${displayDate(batch.endDate)}`), node('p','',`Registration closes: ${displayDate(batch.registrationEndDate)}`));
           let scheduleCount=0;
+          for (const entry of rootSchedules) {
+            const parts = [['day','Day'],['days','Days'],['startTime','Starts'],['endTime','Ends'],['startDate','Start date'],['endDate','End date'],['timezone','Time zone'],['description','Details']]
+              .filter(([key]) => entry[key] !== null && entry[key] !== undefined && entry[key] !== '')
+              .map(([key,label]) => `${label}: ${typeof entry[key] === 'string' && /^\d{4}-\d{2}-\d{2}/.test(entry[key]) ? displayDate(entry[key]) : String(entry[key])}`);
+            if (parts.length) { scheduleBody.append(node('p','',parts.join(' · '))); scheduleCount++; }
+          }
+          for (const subject of sectionSubjects) {
+            const count = Number(subject.lectureCount);
+            if (subject.name && Number.isFinite(count) && count >= 0) {
+              scheduleBody.append(node('p','',`${subject.name}: ${count} ${count === 1 ? 'lecture' : 'lectures'}`));
+              scheduleCount++;
+            }
+          }
           for (const subject of sectionSubjects) for (const entry of Array.isArray(subject.schedules) ? subject.schedules : []) {
             const parts = [['day','Day'],['days','Days'],['startTime','Starts'],['endTime','Ends'],['startDate','Start date'],['endDate','End date'],['timezone','Time zone'],['description','Details']]
               .filter(([key]) => entry[key] !== null && entry[key] !== undefined && entry[key] !== '')
               .map(([key,label]) => `${label}: ${typeof entry[key] === 'string' && /^\d{4}-\d{2}-\d{2}/.test(entry[key]) ? displayDate(entry[key]) : String(entry[key])}`);
             if (parts.length) { scheduleBody.append(node('p','',`${subject.name || 'Subject'} ? ${parts.join(' ? ')}`)); scheduleCount++; }
           }
-          if (!scheduleCount) scheduleBody.append(node('p','muted small','A class-by-class timetable was not provided in this snapshot.'));
+          if (!scheduleCount) scheduleBody.append(node('p','muted small','Subject lecture counts and a class-by-class timetable were not included in this snapshot.'));
           const teacherKeys = new Set();
           for (const subject of sectionSubjects) for (const teacher of Array.isArray(subject.teachers) ? subject.teachers : []) {
             if (!teacher.name) continue;
-            const label = `${teacher.name}${teacher.subject ? ` ? ${teacher.subject}` : ''}`;
+            const label = `${teacher.name}${teacher.subject || subject.name ? ` · ${teacher.subject || subject.name}` : ''}`;
             if (!teacherKeys.has(label)) { teachersBody.append(node('p','',label)); teacherKeys.add(label); }
           }
           if (!teacherKeys.size) teachersBody.append(node('p','muted small','Teacher details are not available in this snapshot.'));
+          if (additionalDetails.length) {
+            const list=node('ol','batch-description-list');
+            for (const paragraph of additionalDetails) list.append(node('li','',paragraph));
+            moreBody.append(list);
+          }
           const free=item.freeContentSnapshot;
           if (!free || free.status==='unavailable') freeBody.append(node('p','muted small','Free content is not available in this snapshot.'));
           else {
@@ -275,7 +295,7 @@ async function loadBatches() {
             if (!items.length) freeBody.append(node('p','muted small','No free content was returned by the public source.'));
             else {
               const list=node('ul','plan-feature-list');
-              for (const entry of items) if (entry?.title) list.append(node('li','',`${entry.title}${entry.duration ? ` ? ${entry.duration}` : ''}`));
+              for (const entry of items) if (entry?.title) list.append(node('li','',`${entry.title}${entry.subject ? ` · ${entry.subject}` : ''}${entry.teacherName ? ` · ${entry.teacherName}` : ''}${entry.duration ? ` · ${entry.duration}` : ''}`));
               freeBody.append(list);
             }
           }
