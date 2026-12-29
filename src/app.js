@@ -1,6 +1,6 @@
 import {filterRecords} from '/search.mjs';
 import {sessionUser} from '/announcements.js';
-import {displayDate, displayMoney, sourceText, planName, planFeatures, textNotes, metadataParts, conflictingPrice} from '/batch-display.mjs';
+import {batchDescriptionSections, displayDate, displayMoney, sourceText, planName, planFeatures, textNotes, metadataParts, conflictingPrice} from '/batch-display.mjs';
 import '/users.js';
 
 const $ = selector => document.querySelector(selector);
@@ -16,6 +16,8 @@ let batchRequest = 0;
 let batchSearchTimer;
 let batchSearchController;
 let catalogStatusRequest = 0;
+let testSeriesTimer;
+let testSeriesRequest = 0;
 
 function node(tag, className, value) {
   const el = document.createElement(tag);
@@ -137,10 +139,11 @@ function render() {
 
 function navigate() {
   const route = location.hash.slice(1);
-  selectedView = ['all', 'forms', 'escalations', 'updates', 'users', 'batches'].includes(route) ? route : 'updates';
+  selectedView = ['all', 'forms', 'escalations', 'updates', 'users', 'batches', 'test-series'].includes(route) ? route : 'updates';
   $('#home-quick').hidden = selectedView !== 'updates';
-  $('#directory-view').hidden = ['updates','users','batches'].includes(selectedView);
+  $('#directory-view').hidden = ['updates','users','batches','test-series'].includes(selectedView);
   $('#batches-view').hidden = selectedView !== 'batches';
+  $('#test-series-view').hidden = selectedView !== 'test-series';
   $('#updates-view').hidden = selectedView !== 'updates';
   $('#users-view').hidden = selectedView !== 'users';
   const config = {all: ['Help guides', 'Help guides', 'Find verified forms and escalation references.'],
@@ -148,10 +151,12 @@ function navigate() {
     escalations: ['Escalation contacts', 'Find the right contact.', 'Look up category, product and e-commerce contact mappings.'],
     updates: ['Home', 'Help guides', 'Find verified forms and escalation references.'],
     users: ['User access', 'Find the right next step.', 'Look up a form or find an escalation contact, all in one place.'],
-    batches: ['Batch details', 'Search the public catalog.', 'Find a batch and check its listed details.']}[selectedView];
+    batches: ['Batch details', 'Search the public catalog.', 'Find a batch and check its listed details.'],
+    'test-series': ['Test series', 'Test series', 'Find test series and preparation resources from PW.']}[selectedView];
   ['#breadcrumb', '#page-title', '#page-description'].forEach((id, i) => $(id).textContent = config[i]);
   document.querySelectorAll('[data-view]').forEach(a => { if (a.dataset.view === selectedView) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   if (selectedView === 'batches') { loadBatches(); loadCatalogStatus(); return; }
+  if (selectedView === 'test-series') { if (sessionUser) loadTestSeries(); return; }
   if (['updates','users'].includes(selectedView)) return;
   elements.group.replaceChildren(new Option('All groups', ''));
   const base = selectedView === 'forms' ? directory.forms : selectedView === 'escalations' ? directory.escalations : [...directory.forms, ...directory.escalations];
@@ -170,6 +175,48 @@ elements.dialog.addEventListener('close', () => opener?.focus());
 document.addEventListener('keydown', event => { if (event.key === '/' && !['updates','users'].includes(selectedView) && !elements.dialog.open && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); elements.search.focus(); } });
 window.addEventListener('hashchange', navigate);
 navigate();
+
+async function loadTestSeries() {
+  clearTimeout(testSeriesTimer);
+  if (!sessionUser || selectedView !== 'test-series') return;
+  const request = ++testSeriesRequest;
+  const results = $('#test-series-results');
+  const status = $('#test-series-status');
+  const query = $('#test-series-search').value.trim();
+  results.replaceChildren();
+  status.textContent = 'Loading test series…';
+  try {
+    const response = await fetch('/api/test-series?' + new URLSearchParams({q: query}), {cache:'no-store'});
+    if (!response.ok) throw new Error('Unavailable');
+    const data = await response.json();
+    if (request !== testSeriesRequest || selectedView !== 'test-series' || !sessionUser) return;
+    if (!Array.isArray(data.items)) throw new Error('Invalid response');
+    status.textContent = !data.observedAt ? 'Test series will appear after the first successful collection.'
+      : data.items.length ? 'Source checked ' + observed(data.observedAt)
+      : 'No matching test series or resources.';
+    results.replaceChildren(...data.items.map(item => {
+      const card = node('article', 'batch-card');
+      card.append(node('h2', '', item.name));
+      if (item.categories?.length) card.append(node('p', 'batch-meta', item.categories.join(' · ')));
+      card.append(external('View on PW', item.sourceUrl));
+      return card;
+    }));
+  } catch {
+    if (request === testSeriesRequest && selectedView === 'test-series' && sessionUser)
+      status.textContent = 'Test series could not be loaded. Please try again.';
+  }
+}
+
+$('#test-series-form').addEventListener('submit', event => {
+  event.preventDefault();
+  loadTestSeries();
+});
+$('#test-series-search').addEventListener('input', () => {
+  clearTimeout(testSeriesTimer);
+  testSeriesRequest++;
+  $('#test-series-results').replaceChildren();
+  if (sessionUser) testSeriesTimer = setTimeout(loadTestSeries, 350);
+});
 
 async function loadBatches() {
   clearTimeout(batchSearchTimer);
@@ -236,22 +283,26 @@ async function loadBatches() {
           const detail = item.detailSnapshot;
           if (detail?.status === 'stale') moreBody.append(node('p', 'batch-warning', 'Batch details are from an earlier sync; the latest refresh failed.'));
           const source = detail?.data || item;
-          const descriptions = [...new Set([source.shortDescription, source.description, item.shortDescription, item.description].map(sourceText).filter(Boolean))];
+          const descriptions = batchDescriptionSections(detail?.sections?.descriptionBlocks,
+            [source.shortDescription || item.shortDescription, source.description || item.description]);
           const sectionSubjects = Array.isArray(detail?.sections?.subjects) ? detail.sections.subjects : [];
           const rootSchedules = Array.isArray(detail?.sections?.schedules) ? detail.sections.schedules : [];
           const oldSubjects = Array.isArray(source.subjects) ? source.subjects.map(subject => typeof subject?.name === 'string' ? subject.name.trim() : '').filter(Boolean) : [];
           const subjects = sectionSubjects.map(subject => subject.name).filter(Boolean);
-          if (subjects.length || oldSubjects.length) aboutBody.append(node('p', '', `Subjects: ${[...new Set(subjects.length ? subjects : oldSubjects)].join(', ')}`));
-          const additionalDetails = [];
-          for (const text of descriptions) {
-            const firstNumbered = text.search(/(?:^|\s)(?:[-•]\s*)?\d{1,2}\.\s+/);
-            const aboutText = firstNumbered < 0 ? text : text.slice(0, firstNumbered).trim();
-            if (aboutText) aboutBody.append(node('p', 'batch-description', aboutText));
-            if (firstNumbered >= 0) additionalDetails.push(...text.slice(firstNumbered).trim().split(/\s+(?=(?:[-•]\s*)?\d{1,2}\.\s+)/).map(value => value.replace(/^[-•]\s*/, '').trim()).filter(Boolean));
+          const overview = node('ul', 'batch-overview');
+          if ((subjects.length || oldSubjects.length) && !descriptions.about.some(text => /^Subjects\s*:/i.test(text)))
+            descriptions.about.push('Subjects: ' + [...new Set(subjects.length ? subjects : oldSubjects)].join(', '));
+          for (const text of descriptions.about) {
+            const row = node('li');
+            const field = text.match(/^([^:]{1,32}):\s*(.+)$/);
+            if (field && !field[2].startsWith('//')) row.append(node('strong', '', field[1]), node('span', '', field[2]));
+            else row.append(node('span', '', text));
+            overview.append(row);
           }
+          if (descriptions.about.length) aboutBody.append(overview);
           for (const link of Array.isArray(source.descriptionLinks) ? source.descriptionLinks : [])
             if (link?.label && link?.url) aboutBody.append(external(link.label, link.url));
-          if (!descriptions.length && !subjects.length && !oldSubjects.length) aboutBody.append(node('p','muted small','Batch description is not available in this snapshot.'));
+          if (!descriptions.about.length) aboutBody.append(node('p','muted small','Batch description is not available in this snapshot.'));
           scheduleBody.append(node('p','',`Batch starts: ${displayDate(batch.startDate)}`), node('p','',`Batch access ends: ${displayDate(batch.endDate)}`), node('p','',`Registration closes: ${displayDate(batch.registrationEndDate)}`));
           let scheduleCount=0;
           for (const entry of rootSchedules) {
@@ -281,9 +332,9 @@ async function loadBatches() {
             if (!teacherKeys.has(label)) { teachersBody.append(node('p','',label)); teacherKeys.add(label); }
           }
           if (!teacherKeys.size) teachersBody.append(node('p','muted small','Teacher details are not available in this snapshot.'));
-          if (additionalDetails.length) {
+          if (descriptions.notes.length) {
             const list=node('ol','batch-description-list');
-            for (const paragraph of additionalDetails) list.append(node('li','',paragraph));
+            for (const paragraph of descriptions.notes) list.append(node('li','',paragraph));
             moreBody.append(list);
           }
           const free=item.freeContentSnapshot;
@@ -414,6 +465,10 @@ try {
 navigate();
 }
 window.addEventListener('sst:session',()=>{
+  clearTimeout(testSeriesTimer);
+  testSeriesRequest++;
+  $('#test-series-results').replaceChildren();
+  $('#test-series-status').textContent = '';
   clearTimeout(batchSearchTimer);
   batchSearchController?.abort();
   batchRequest += 1;

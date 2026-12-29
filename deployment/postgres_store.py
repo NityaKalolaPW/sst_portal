@@ -10,6 +10,10 @@ from src.announcements import AccessError, digest
 from src.directory import safe_url
 
 
+def catalog_search_phrase(value):
+    return ' '.join(re.findall(r'[^\W_]+', value.lower()))
+
+
 def postgres_tls_options():
     """The Supabase pooler uses its vendor CA rather than a public system CA."""
     override = os.environ.get('PGSSLROOTCERT', '').strip()
@@ -252,15 +256,19 @@ class PostgresStore:
             raise ValueError('Invalid batch page')
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError('Invalid batch page size')
-        # Split punctuation so "IIT-JEE", "iit jee" and partial words work
-        # the same way. Search only user-facing fields, not the large plan JSON.
-        terms=re.findall(r'[^\W_]+', query.lower(), flags=re.UNICODE)
-        predicates=["last_seen_run=(SELECT id FROM sst_connect.catalog_sync_runs WHERE status='success' ORDER BY finished_at DESC LIMIT 1)"];params=[]
-        searchable = "regexp_replace(lower(concat_ws(' ',batch_id,name,payload->>'batchName',payload->>'primaryExam',(payload->'exam')::text,'class',payload->>'class',payload->>'language',payload->>'mode',payload->>'board',(payload->'catalogCategories')::text)), '[^[:alnum:]]+', ' ', 'g')"
-        for term in terms:
-            predicates.append(f"strpos({searchable},%s)>0")
-            params.append(term)
-        where=' AND '.join(predicates) if predicates else 'TRUE'
+        phrase = catalog_search_phrase(query)
+        where = "last_seen_run=(SELECT id FROM sst_connect.catalog_sync_runs WHERE status='success' ORDER BY finished_at DESC LIMIT 1)"
+        params = []
+        if phrase:
+            where += """ AND EXISTS (
+                SELECT 1 FROM unnest(ARRAY[batch_id,name,payload->>'batchName',
+                    payload->>'primaryExam',payload->>'exam',concat('class ',payload->>'class'),
+                    payload->>'language',payload->>'mode',payload->>'board']) AS field(value)
+                WHERE strpos(' ' || trim(regexp_replace(lower(field.value), '[^[:alnum:]]+', ' ', 'g')) || ' ', %s)>0
+            )"""
+            params.append(f' {phrase} ')
+        elif query.strip():
+            where += ' AND FALSE'
         with self.connection() as db:
             total=db.execute(f'SELECT count(*) AS count FROM sst_connect.catalog_batches WHERE {where}',params).fetchone()['count']
             rows=db.execute(f'''SELECT batch_id AS "batchId",name,payload->>'status' AS status,payload->'exam' AS exam,
@@ -273,6 +281,26 @@ class PostgresStore:
                 FROM sst_connect.catalog_batches WHERE {where} ORDER BY lower(name),batch_id LIMIT %s OFFSET %s''',
                 [*params,limit,offset]).fetchall()
         return {'items':rows,'total':total,'offset':offset,'limit':limit}
+
+    def catalog_test_series(self, query=''):
+        if not isinstance(query, str) or len(query) > 120:
+            raise ValueError('Test series search is too long')
+        with self.connection() as db:
+            row = db.execute("""SELECT summary->'testSeriesSnapshot' AS snapshot
+                FROM sst_connect.catalog_sync_runs
+                WHERE summary->'testSeriesSnapshot'->>'status'='ok'
+                ORDER BY started_at DESC LIMIT 1""").fetchone()
+        if not row:
+            return {'items': [], 'observedAt': None}
+        snapshot = row['snapshot']
+        phrase = catalog_search_phrase(query)
+        items = snapshot['items']
+        if query.strip():
+            items = [item for item in items if phrase and any(
+                f' {phrase} ' in f' {catalog_search_phrase(field)} '
+                for field in [item['name'], *item['categories']]
+            )]
+        return {'items': items, 'observedAt': snapshot['observedAt']}
 
     def catalog_batch_detail(self, batch_id):
         if not isinstance(batch_id, str) or not re.fullmatch(r'[0-9a-f]{24}', batch_id):
@@ -304,7 +332,7 @@ class PostgresStore:
         with self.connection() as db:
             latest=db.execute('''SELECT status,started_at,finished_at,error_code,summary
                 FROM sst_connect.catalog_sync_runs ORDER BY started_at DESC LIMIT 1''').fetchone()
-            success=db.execute('''SELECT finished_at,summary FROM sst_connect.catalog_sync_runs
+            success=db.execute('''SELECT finished_at,summary - 'testSeriesSnapshot' AS summary FROM sst_connect.catalog_sync_runs
                 WHERE status='success' ORDER BY finished_at DESC LIMIT 1''').fetchone()
             count=db.execute('SELECT count(*) AS count FROM sst_connect.catalog_batches').fetchone()['count']
         def iso(value): return value.isoformat() if value else None

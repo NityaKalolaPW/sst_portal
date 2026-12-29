@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 (async () => {
-  const elements = new Map(), timers = new Map(), requests = [], pending = [];
+  const elements = new Map(), timers = new Map(), requests = [], pending = [], windowEvents = {};
   let timerId = 0;
   const el = tag => ({tag,value:'', hidden:false, textContent:'', children:[], dataset:{}, classList:{add(){},remove(){}},
     listeners:{}, addEventListener(name,fn){this.listeners[name]=fn;}, setAttribute(){}, removeAttribute(){},
@@ -11,7 +11,7 @@ const vm = require('node:vm');
   const document = {querySelector(s){if (!elements.has(s)) elements.set(s,el());return elements.get(s);},
     querySelectorAll(){return [];},createElement:el,addEventListener(){}};
   const context = {document, console, URL, URLSearchParams, AbortController, Intl, Option:class {},
-    location:{hash:''}, window:{addEventListener(){},dispatchEvent(){}},
+    location:{hash:''}, window:{addEventListener(name,fn){windowEvents[name]=fn;},dispatchEvent(){}},
     setTimeout(fn,delay){const id=++timerId;timers.set(id,{fn,delay});return id;},clearTimeout(id){timers.delete(id);},
     fetch(path, options){requests.push({path,options});return new Promise(resolve=>pending.push(resolve));}};
   Object.assign(context, await import('../src/batch-display.mjs'));
@@ -58,5 +58,16 @@ const vm = require('node:vm');
   assert.equal(plan.children.some(child=>child.className==='batch-warning'),false);
   assert.match(content.children[3].children[1].children[0].textContent,/Asha/);
   assert.match(content.children[4].children[1].children[0].children[0].textContent,/Sample demo/);
+  assert.equal(content.children[1].children[1].children[0].children[0].children[0].textContent,'Subjects');
+  context.location.hash = '#test-series';
+  windowEvents.hashchange();
+  assert.equal(requests[4].path,'/api/test-series?q=');
+  pending[4](response({observedAt:'2026-01-01T10:00:00Z', items:[
+    {name:'Sample test series', categories:['NEET'], sourceUrl:'https://www.pw.live/test-series/exams/sample'}
+  ]}));
+  await new Promise(resolve=>setImmediate(resolve));
+  const series = document.querySelector('#test-series-results').children[0];
+  assert.equal(series.children[0].textContent,'Sample test series');
+  assert.equal(series.children[2].href,'https://www.pw.live/test-series/exams/sample');
   console.log('Live batch search debounce, cancellation and stale response checks passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

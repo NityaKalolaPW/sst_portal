@@ -119,6 +119,28 @@ class CatalogSyncTests(unittest.TestCase):
         self.assertEqual(public_catalog.description_links(html),[
             {'label':'Tracker 360','url':'https://tracker360.pw.live/'}])
 
+    def test_description_preserves_public_rows_without_scripts_or_styles(self):
+        markup = '<style>.row{color:red}</style><div><strong>Validity:</strong> June</div><ul><li>Exam guidance</li><li>Subjects: Physics</li></ul><script>private()</script>'
+        self.assertEqual(public_catalog.description_blocks(markup),
+                         ['Validity: June', 'Exam guidance', 'Subjects: Physics'])
+
+    def test_test_series_projects_public_items_without_private_links_or_source_metadata(self):
+        base = public_catalog.SITE + '/test-series/exams'
+        html = '<a href="/test-series/exams?tags=neet-test-series"></a><a href="/study-v2/test-series-v2"></a>'
+        listing = [{'slug':'/test-series/exams/sample-neet', 'name':'Sample NEET Series',
+                    'categoryId':'synthetic', 'createdBy':'private'},
+                   {'slug':'/study-v2/test-series-v2', 'name':'Private', 'categoryId':'synthetic'}]
+        def get(url, *, cache_response):
+            self.assertFalse(cache_response)
+            self.assertIn(url, (public_catalog.SITE+'/robots.txt', base, base+'?tags=neet-test-series'))
+            data = 'User-agent: *\nDisallow: /study-v2/' if url.endswith('robots.txt') else html
+            return data.encode(), {'finalUrl':url, 'observedAt':self.now.isoformat()}
+        with patch.object(public_catalog,'get',side_effect=get), \
+             patch.object(public_catalog,'flight_nodes',return_value=[listing]):
+            snapshot = public_catalog.collect_test_series()
+        self.assertEqual(snapshot['items'], [{'name':'Sample NEET Series',
+            'sourceUrl':base+'/sample-neet', 'categories':['NEET TEST SERIES']}])
+
     def test_free_content_projects_titles_without_sensitive_or_video_urls(self):
         demo=[{'topic':'Sample demo','startTime':'2026-01-01T10:00:00Z','meetingPassword':'secret',
                'videoDetails':{'name':'Demo','duration':'01:30','videoUrl':'https://example.test/private'}}]
@@ -155,6 +177,13 @@ class CatalogSyncTests(unittest.TestCase):
         after=copy.deepcopy(new)
         after['freeContentSnapshot']={'status':'ok','items':[{'title':'New demo'}]}
         self.assertEqual(batch_changes(retained,after)[0]['field'],'freeContent')
+
+    def test_about_layout_does_not_create_a_catalog_change(self):
+        before = {'detailSnapshot': {'status':'ok', 'data':{}, 'sections':{'subjects':[]}}}
+        after = copy.deepcopy(before)
+        after['detailSnapshot']['sections']['descriptionBlocks'] = [['Validity: June']]
+        self.assertEqual(payload_hash(before), payload_hash(after))
+        self.assertEqual(batch_changes(before, after), [])
 
     def test_alerts_capture_plan_price_notes_and_listing_changes(self):
         before={'name':'Batch','sourceObservedAt':'yesterday','fee':{'total':100},

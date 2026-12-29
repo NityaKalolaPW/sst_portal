@@ -39,6 +39,13 @@ def main():
             store.start(run_id); started = True
         stage = 'public_catalog_discovery'
         public_catalog.configure(folder)
+        try:
+            test_series = public_catalog.collect_test_series()
+            if store:
+                store.publish_test_series(run_id, test_series)
+            print(f'TEST_SERIES entries={len(test_series["items"])}', flush=True)
+        except Exception as error:
+            print(f'TEST_SERIES unavailable error_type={type(error).__name__}', flush=True)
         public_catalog.discover()
         # Separate discovery warnings from API/pagination failures.
         public_catalog.errors.clear()

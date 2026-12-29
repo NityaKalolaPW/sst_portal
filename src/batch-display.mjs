@@ -6,6 +6,37 @@ export function sourceText(value) {
     .replace(/(?:^|\s)(?:[.#][\w-]+(?:\s+[.#][\w-]+)*)\s*\{[^{}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+export function batchDescriptionSections(sourceGroups, fallback) {
+  const groups = Array.isArray(sourceGroups) && sourceGroups.length
+    ? sourceGroups.filter(Array.isArray)
+    : fallback.map(value => typeof value === 'string' ? value.split(/\r?\n/) : []);
+  const about = new Set();
+  const notes = new Set();
+  const numbered = /(?:^|\s)(?:[-•]\s*)?\d{1,2}\.\s+(?=\S)/;
+  const labels = /(?=\b(?:Course Duration|Validity|Tracker 360|Schedule|Subjects)\s*:)/i;
+  for (const group of groups) {
+    let inNotes = false;
+    for (const raw of group) {
+      const text = sourceText(raw);
+      if (!text) continue;
+      const firstNumbered = text.search(numbered);
+      if (!inNotes) {
+        const overview = firstNumbered < 0 ? text : text.slice(0, firstNumbered);
+        for (const row of overview.split(labels).map(value => value.trim()).filter(Boolean)) about.add(row);
+      }
+      if (inNotes || firstNumbered >= 0) {
+        const remaining = (inNotes ? text : text.slice(firstNumbered)).trim();
+        for (const note of remaining.split(/\s+(?=(?:[-•]\s*)?\d{1,2}\.\s+\S)/)) {
+          const value = note.replace(/^(?:[-•]\s*)?\d{1,2}\.\s+/, '').trim();
+          if (value) notes.add(value);
+        }
+        inNotes = true;
+      }
+    }
+  }
+  return {about: [...about], notes: [...notes]};
+}
+
 export function displayMoney(value, currency) {
   if (!['number','string'].includes(typeof value) || (typeof value === 'string' && !value.trim())) return 'Not listed';
   const number = Number(value);

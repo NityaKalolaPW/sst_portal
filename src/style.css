@@ -63,3 +63,6 @@ button,a,.record,.batch-card,.issue-card{transition:background-color .18s ease,b
 .batch-description-list{list-style:none;padding:0;display:grid;gap:8px;color:#40546d;font-size:13px;line-height:1.65}.batch-description-list li{padding:9px 11px;background:#f4f7fc;border-radius:7px}
 
 .batch-section{margin:10px 0;border:1px solid #dce5f1;border-radius:10px;background:#fff}.batch-section>summary{cursor:pointer;padding:12px 14px;font-weight:650;color:#244b9a}.batch-section-body{padding:2px 14px 14px}.batch-section-body>p{overflow-wrap:anywhere}.batch-section-body .batch-plan{margin-top:10px}
+.batch-overview{list-style:none;margin:0 0 12px;padding:0}
+.batch-overview li{display:grid;gap:4px;padding:9px 0;border-bottom:1px solid var(--line);color:#40546d;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.batch-overview li strong{color:#244b9a}

@@ -123,6 +123,9 @@ class Api:
             if path=='/api/batches' and method=='GET':
                 query=parse_qs(env.get('QUERY_STRING',''))
                 return finish(200,self.store.catalog_batches(query.get('q',[''])[0],int(query.get('offset',['0'])[0])))
+            if path=='/api/test-series' and method=='GET':
+                query=parse_qs(env.get('QUERY_STRING',''))
+                return finish(200,self.store.catalog_test_series(query.get('q',[''])[0]))
             if path=='/api/batches/detail' and method=='GET':
                 query=parse_qs(env.get('QUERY_STRING',''))
                 batch=self.store.catalog_batch_detail(query.get('id',[''])[0])

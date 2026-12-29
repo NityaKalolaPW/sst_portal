@@ -30,6 +30,8 @@ AGENT='SSTConnectCatalog/1.0'
 ORG='5eb393ee95fab7468a79d189'
 API='https://api.penpencil.co'
 SITE='https://www.pw.live'
+TEST_SERIES_PATH='/test-series/exams'
+TEST_SERIES_TAG=re.compile(r'tags=([a-z0-9-]+-test-series)')
 lock=threading.Lock()
 next_request=0.0
 stats=Counter()
@@ -50,6 +52,8 @@ def safe_url(url):
     if p.scheme!='https' or p.username or p.password or p.port not in (None,443):
         raise ValueError('Unexpected URL protocol/credentials')
     if p.hostname=='www.pw.live':
+        if p.path == TEST_SERIES_PATH and (not p.query or TEST_SERIES_TAG.fullmatch(p.query)):
+            return url
         if not (p.path=='/robots.txt' or p.path=='/sitemap.xml' or p.path.startswith('/sitemaps/pwlive/')
                 or re.fullmatch(r'/[a-z0-9/-]+/batches(?:/[a-z0-9-]+)?/?',p.path)):
             raise ValueError('Unexpected public website path')
@@ -211,6 +215,60 @@ def list_api(cid,page):
     return API+'/gcms-svc/public/batch/list?'+urlencode({'categoryId':cid,'page':page})
 
 
+def collect_test_series():
+    """Read the public exam index and its linked category filters."""
+    raw, _ = get(SITE + '/robots.txt', cache_response=False)
+    robots = RobotFileParser()
+    robots.parse(raw.decode().splitlines())
+    base_url = SITE + TEST_SERIES_PATH
+
+    def read_index(url):
+        if not robots.can_fetch(AGENT, url):
+            raise ValueError('Robots denied test series index')
+        raw, observation = get(url, cache_response=False)
+        if observation['finalUrl'] != url:
+            raise ValueError('Unexpected test series redirect')
+        return raw.decode(), observation['observedAt']
+
+    main, observed_at = read_index(base_url)
+    tags = set()
+    for href in re.findall(r'''href=["']([^"']+)["']''', main):
+        candidate = urlsplit(urljoin(base_url, unescape(href)))
+        if (candidate.scheme == 'https' and candidate.netloc == 'www.pw.live'
+                and candidate.path == TEST_SERIES_PATH and TEST_SERIES_TAG.fullmatch(candidate.query)):
+            tags.add(candidate.query)
+    if not 1 <= len(tags) <= 50:
+        raise ValueError('Unexpected test series categories')
+
+    items = {}
+    for tag in ['', *sorted(tags)]:
+        html = read_index(f'{base_url}?{tag}')[0] if tag else main
+        found = set()
+        for chunk in flight_nodes(html):
+            for entry in objects(chunk):
+                path, name = entry.get('slug'), entry.get('name')
+                if (not entry.get('categoryId') or not isinstance(path, str)
+                        or not re.fullmatch(r'/test-series/exams/[a-z0-9-]+', path)
+                        or not isinstance(name, str) or not plain(name)):
+                    continue
+                item = items.setdefault(path, {'name': plain(name)[:300], 'sourceUrl': SITE + path, 'categories': set()})
+                category = entry.get('category')
+                label = category.get('displayName') if isinstance(category, dict) else None
+                if not label and tag:
+                    label = TEST_SERIES_TAG.fullmatch(tag)[1].replace('-', ' ').upper()
+                if isinstance(label, str) and plain(label):
+                    item['categories'].add(plain(label)[:100])
+                found.add(path)
+        if not found and not tag:
+            raise ValueError('Test series listing did not contain any entries')
+    if len(items) > 1000:
+        raise ValueError('Unexpected test series catalog size')
+    for item in items.values():
+        item['categories'] = sorted(item['categories'], key=str.casefold)
+    return {'status': 'ok', 'observedAt': observed_at,
+            'items': sorted(items.values(), key=lambda item: (item['name'].casefold(), item['sourceUrl']))}
+
+
 def collect(discovery_name='discovery.json'):
     discovery=read(discovery_name,{})
     categories=discovery.get('categories',{})
@@ -300,6 +358,49 @@ def normalized_batch(record):
         'subjects':[{'name':s.get('name'),'type':s.get('type')} for s in b.get('subjects',[]) if isinstance(s,dict)],
         'approvalStatus':'unreviewed_public_snapshot','commercialEffectiveFrom':None})
     return out
+
+
+class DescriptionBlocks(HTMLParser):
+    """Preserve source rows, paragraphs and bullets as plain text."""
+    boundaries = {'br', 'p', 'li', 'tr', 'div', 'section', 'h2', 'h3', 'h4'}
+
+    def __init__(self):
+        super().__init__()
+        self.blocks = []
+        self.parts = []
+        self.hidden_tag = None
+
+    def flush(self):
+        text = re.sub(r'\s+', ' ', ''.join(self.parts)).strip()
+        if text:
+            self.blocks.append(text)
+        self.parts.clear()
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ('script', 'style'):
+            self.hidden_tag = tag
+        elif not self.hidden_tag and tag in self.boundaries:
+            self.flush()
+
+    def handle_endtag(self, tag):
+        if tag == self.hidden_tag:
+            self.hidden_tag = None
+        elif not self.hidden_tag and tag in self.boundaries:
+            self.flush()
+
+    def handle_data(self, data):
+        if not self.hidden_tag:
+            self.parts.append(data)
+
+
+def description_blocks(value):
+    if not isinstance(value, str):
+        return []
+    parser = DescriptionBlocks()
+    parser.feed(value)
+    parser.close()
+    parser.flush()
+    return parser.blocks[:250]
 
 
 class DescriptionLinks(HTMLParser):
@@ -415,7 +516,12 @@ def collect_detail_snapshots(batch_ids):
                 raise ValueError('Unexpected batch detail identity')
             value = normalized_batch({'batch':data, 'sourceUrl':meta['url'],
                                       'observedAt':meta['observedAt'], 'groups':[]})
-            return bid, {'status':'ok', 'observedAt':meta['observedAt'], 'sections':public_subject_sections(data),
+            sections = public_subject_sections(data)
+            sections['descriptionBlocks'] = [
+                blocks for value in (data.get('shortDescription'), data.get('description') or data.get('batchDescription'))
+                if (blocks := description_blocks(value))
+            ]
+            return bid, {'status':'ok', 'observedAt':meta['observedAt'], 'sections':sections,
                          'data':json.loads(json.dumps(value, ensure_ascii=False, default=str))}
         except Exception as error:
             return bid, {'status':'unavailable', 'error':type(error).__name__}

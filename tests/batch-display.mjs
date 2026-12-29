@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import {displayMoney, displayDate, sourceText, planName, planFeatures, textNotes, metadataParts, conflictingPrice} from '../src/batch-display.mjs';
+import {batchDescriptionSections, displayMoney, displayDate, sourceText, planName, planFeatures, textNotes, metadataParts, conflictingPrice} from '../src/batch-display.mjs';
+
+assert.deepEqual(batchDescriptionSections([['Course Duration: Nov to Feb', 'Exam guidance', '01. Live practice', '02. Study kit']], []),
+  {about:['Course Duration: Nov to Feb','Exam guidance'],notes:['Live practice','Study kit']});
+assert.deepEqual(batchDescriptionSections(undefined, ['Course Duration: Nov to Feb Validity: June Subjects: Physics 01. Live practice']),
+  {about:['Course Duration: Nov to Feb','Validity: June','Subjects: Physics'],notes:['Live practice']});
 
 assert.equal(displayMoney(999.1999999999998, 'INR'), '₹999.20');
 assert.equal(displayMoney(999.1999999999998, null), '₹999.20');

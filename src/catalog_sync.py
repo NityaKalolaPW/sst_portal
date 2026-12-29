@@ -93,6 +93,8 @@ def payload_hash(payload):
         detail = {k:v for k,v in content['detailSnapshot'].items() if k != 'observedAt'}
         if isinstance(detail.get('data'), dict):
             detail['data'] = {k:v for k,v in detail['data'].items() if k not in ('sourceObservedAt','sourceUrl')}
+        if isinstance(detail.get('sections'), dict):
+            detail['sections'] = {k:v for k,v in detail['sections'].items() if k != 'descriptionBlocks'}
         content['detailSnapshot'] = detail
     if isinstance(content.get('freeContentSnapshot'), dict):
         content['freeContentSnapshot'] = {k:v for k,v in content['freeContentSnapshot'].items() if k != 'observedAt'}
@@ -114,7 +116,7 @@ def preserve_failed_plan(payload, previous):
 
 
 IGNORED_CHANGE_FIELDS = {'sourceObservedAt', 'sourceUrl', 'observedAt', 'createdAt',
-                         'updatedAt', 'approvalStatus', 'commercialEffectiveFrom'}
+                         'updatedAt', 'approvalStatus', 'commercialEffectiveFrom', 'descriptionBlocks'}
 
 
 def comparable_snapshot(payload):
@@ -197,6 +199,15 @@ class CatalogStore:
             self.db.execute('SET LOCAL ROLE sst_connect_backend')
             self.db.execute("UPDATE sst_connect.catalog_sync_runs SET status='failed',finished_at=now(),error_code=%s WHERE id=%s AND status='running'", (error_code, run_id))
 
+    def publish_test_series(self, run_id, snapshot):
+        from psycopg.types.json import Jsonb
+        with self.db.transaction():
+            self.db.execute('SET LOCAL ROLE sst_connect_backend')
+            self.db.execute("""UPDATE sst_connect.catalog_sync_runs
+                SET summary=coalesce(summary, '{}'::jsonb) || %s
+                WHERE id=%s AND status='running'""",
+                (Jsonb({'testSeriesSnapshot': snapshot}), run_id))
+
     def publish(self, run_id, batches, summary):
         from psycopg.types.json import Jsonb
         with self.db.transaction():
@@ -245,5 +256,7 @@ class CatalogStore:
             summary = {**summary, **changes, 'planSnapshotsStale': stale_plans,
                        'detailSnapshotsStale': stale_details, 'freeContentSnapshotsStale': stale_free_content,
                        'alerts':len(alerts), 'notSeenThisRunPreserved': len(set(old) - set(batches))}
-            self.db.execute("UPDATE sst_connect.catalog_sync_runs SET status='success',finished_at=now(),summary=%s WHERE id=%s AND status='running'", (Jsonb(summary), run_id))
+            self.db.execute("""UPDATE sst_connect.catalog_sync_runs
+                SET status='success',finished_at=now(),summary=coalesce(summary, '{}'::jsonb) || %s
+                WHERE id=%s AND status='running'""", (Jsonb(summary), run_id))
         return summary
