@@ -23,7 +23,7 @@ Migration `sst_connect_public_catalog_sync` was applied on 24 December 2026. The
 
 ## Enable the repository scheduler
 
-The `.github/workflows/catalog-sync.yml` workflow is scheduled for 22:45 UTC (04:15 IST the following day), subject to GitHub scheduling delays. It also supports manual **Run workflow**. It is disabled unless repository Actions variable `SST_CATALOG_SYNC_ENABLED` is exactly `true`.
+The `.github/workflows/catalog-sync.yml` workflow is scheduled for 02:15 IST daily (`Asia/Kolkata`). A scheduled job that starts outside 02:15–03:59 IST skips the crawl and records a notice in the job log. The next scheduled attempt is the following night. Manual **Run workflow** is available at any time. Both triggers require the repository Actions variable `SST_CATALOG_SYNC_ENABLED` to be exactly `true`.
 
 1. Add Actions secret `SST_CATALOG_DATABASE_URL` using the existing dedicated SST runtime DSN.
 2. Check the repository/account Actions allowance and spending limit; this implementation does not guarantee free hosting or runner usage. Keep paid spending disabled if a zero-cost limit is required.
