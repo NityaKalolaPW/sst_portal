@@ -6,8 +6,9 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
-from src.catalog_sync import load_snapshot, check_baseline, payload_hash, validate_connection_target, expected_obsolete_listing, preserve_failed_plan, preserve_failed_snapshot, batch_changes
+from src.catalog_sync import load_snapshot, check_baseline, payload_hash, validate_connection_target, expected_obsolete_listing, preserve_failed_plan, preserve_failed_snapshot, batch_changes, test_series_changes
 from src import public_catalog
 
 
@@ -36,6 +37,56 @@ class CatalogSyncTests(unittest.TestCase):
         self.assertEqual(summary['activeBatches'], 1)
         self.assertIsNone(batches[self.bid]['fee']['total'])
         self.assertEqual(batches[self.bid]['status'], 'Active')
+
+    def test_listing_replaces_only_the_inconsistent_group_with_fresh_pages(self):
+        gid, parent = 'b'*24, 'c'*24
+        ids = [self.bid, 'd'*24, 'e'*24]
+        discovery = self.data['discovery.json']
+        discovery['categories'][parent] = ['/synthetic-parent/batches']
+        (self.path/'discovery.json').write_text(json.dumps(discovery), encoding='utf-8')
+        requests = []
+        def response(url, cache_response=True):
+            query = parse_qs(urlsplit(url).query)
+            category, page = query['categoryId'][0], int(query['page'][0])
+            requests.append((category,page,cache_response))
+            if category == parent:
+                count, bid = 4, 'f'*24
+            elif cache_response:
+                count, bid = 2, ids[0]  # An upstream reorder delivered the same row twice.
+            else:
+                count, bid = 3, ids[page-1]
+            batch = {'_id':bid, 'name':bid, 'status':'Active', 'organizationId':public_catalog.ORG}
+            return [{'id':gid, 'paginate':{'limit':1,'totalCount':count}, 'batches':[{'batchId':batch}]}], {
+                'url':url,'observedAt':self.now.isoformat()}
+        with patch.object(public_catalog,'OUT',self.path), patch.object(public_catalog,'errors',[]), \
+             patch.object(public_catalog,'api',side_effect=response):
+            public_catalog.collect()
+        batches, summary = load_snapshot(self.path, minimum_groups=1)
+        self.assertEqual(set(batches),set(ids))
+        self.assertEqual(summary['recoveredGroups'],1)
+        self.assertEqual([request[:2] for request in requests if not request[2]],[(gid,1),(gid,2),(gid,3)])
+
+    def test_listing_allows_stable_distinct_priorities_but_rejects_a_repeated_page(self):
+        gid = 'b'*24
+        (self.path/'discovery.json').write_text(json.dumps(self.data['discovery.json']), encoding='utf-8')
+        for second_priority in (20, 10):
+            with self.subTest(second_priority=second_priority):
+                def response(url, cache_response=True):
+                    page = int(parse_qs(urlsplit(url).query)['page'][0])
+                    batch = {'_id':self.bid,'name':'Synthetic batch','status':'Active','organizationId':public_catalog.ORG}
+                    return [{'id':gid,'paginate':{'limit':1,'totalCount':2},'batches':[
+                        {'batchId':batch,'priority':10 if page == 1 else second_priority}
+                    ]}], {'url':url,'observedAt':self.now.isoformat()}
+                with patch.object(public_catalog,'OUT',self.path), patch.object(public_catalog,'errors',[]), \
+                     patch.object(public_catalog,'api',side_effect=response):
+                    public_catalog.collect()
+                if second_priority != 10:
+                    batches, summary = load_snapshot(self.path, minimum_groups=1)
+                    self.assertEqual(set(batches),{self.bid})
+                    self.assertEqual(summary['duplicateListingRows'],1)
+                else:
+                    with self.assertRaisesRegex(ValueError,'Source count mismatch or repeated page'):
+                        load_snapshot(self.path, minimum_groups=1)
 
     def test_plan_fetch_retains_prices_and_notes_and_marks_invalid_identity(self):
         other = 'b'*24
@@ -74,7 +125,8 @@ class CatalogSyncTests(unittest.TestCase):
 
     def test_detail_identity_and_failed_refresh_preserves_old_data(self):
         other='b'*24
-        def response(url):
+        def response(url, *, cache_response):
+            self.assertFalse(cache_response)
             bid=self.bid if self.bid in url else other
             identity=bid if bid==self.bid else self.bid
             return {'_id':identity,'name':'Synthetic','description':'<p>Source note</p>'}, {'observedAt':self.now.isoformat(),'url':url}
@@ -110,7 +162,7 @@ class CatalogSyncTests(unittest.TestCase):
         sections=public_catalog.public_subject_sections(data)
         self.assertEqual(sections['subjects'][0]['name'],'Physics')
         self.assertEqual(sections['subjects'][0]['lectureCount'],17)
-        self.assertEqual(sections['subjects'][0]['teachers'],[{'name':'Pawan Kumar Pandey Sir','subject':None}])
+        self.assertEqual(sections['subjects'][0]['teachers'],[{'name':'Pawan Kumar Pandey Sir','subject':'Physics'}])
         self.assertEqual(sections['schedules'],[{'description':'Two classes per day'}])
         self.assertNotIn('private',json.dumps(sections))
 
@@ -129,17 +181,38 @@ class CatalogSyncTests(unittest.TestCase):
         html = '<a href="/test-series/exams?tags=neet-test-series"></a><a href="/study-v2/test-series-v2"></a>'
         listing = [{'slug':'/test-series/exams/sample-neet', 'name':'Sample NEET Series',
                     'categoryId':'synthetic', 'createdBy':'private'},
-                   {'slug':'/study-v2/test-series-v2', 'name':'Private', 'categoryId':'synthetic'}]
+                   {'slug':'/study-v2/test-series-v2', 'name':'Private', 'categoryId':'synthetic'},
+                   {'testPassCardsV2':[{'planId':'a'*24,'name':'Sample Pass','price':1999,
+                                        'postDiscountPrice':999,'duration':12,'durationType':'Month'}]}]
         def get(url, *, cache_response):
             self.assertFalse(cache_response)
-            self.assertIn(url, (public_catalog.SITE+'/robots.txt', base, base+'?tags=neet-test-series'))
+            self.assertIn(url, (public_catalog.SITE+'/robots.txt', public_catalog.SITE+'/test-series',
+                                base, base+'?tags=neet-test-series'))
             data = 'User-agent: *\nDisallow: /study-v2/' if url.endswith('robots.txt') else html
             return data.encode(), {'finalUrl':url, 'observedAt':self.now.isoformat()}
         with patch.object(public_catalog,'get',side_effect=get), \
              patch.object(public_catalog,'flight_nodes',return_value=[listing]):
             snapshot = public_catalog.collect_test_series()
         self.assertEqual(snapshot['items'], [{'name':'Sample NEET Series',
-            'sourceUrl':base+'/sample-neet', 'categories':['NEET TEST SERIES']}])
+            'sourceUrl':base+'/sample-neet', 'categories':['NEET TEST SERIES']},
+            {'name':'Sample Pass','key':'a'*24,'sourceUrl':public_catalog.SITE+'/test-series',
+             'categories':['Real Test Pass'],'price':1999,'postDiscountPrice':999,'duration':12,'durationType':'month'}])
+
+    def test_daily_alerts_show_field_values_for_lecture_count_and_series_price(self):
+        detail = {'detailSnapshot':{'status':'ok','data':{},'sections':{
+            'subjects':[{'name':'Physics','lectureCount':4}]}}}
+        changed = copy.deepcopy(detail)
+        changed['detailSnapshot']['sections']['subjects'][0]['lectureCount'] = 5
+        lecture = batch_changes(detail, changed)[0]
+        self.assertEqual((lecture['field'],lecture['before']['value'],lecture['after']['value']),
+                         ('details.sections.subjects.Physics.lectureCount',4,5))
+        series = {'status':'ok','items':[{'name':'Synthetic series','sourceUrl':'https://example.test/series','price':200}]}
+        updated = copy.deepcopy(series)
+        updated['items'][0]['price'] = 250
+        self.assertEqual(test_series_changes(None, series), [])
+        self.assertEqual(test_series_changes(series, {'status':'unavailable'}), [])
+        alert = test_series_changes(series,updated)[0]['changes'][0]
+        self.assertEqual((alert['field'],alert['before']['value'],alert['after']['value']),('price',200,250))
 
     def test_free_content_projects_titles_without_sensitive_or_video_urls(self):
         demo=[{'topic':'Sample demo','startTime':'2026-01-01T10:00:00Z','meetingPassword':'secret',

@@ -194,10 +194,17 @@ async function loadTestSeries() {
     status.textContent = !data.observedAt ? 'Test series will appear after the first successful collection.'
       : data.items.length ? 'Source checked ' + observed(data.observedAt)
       : 'No matching test series or resources.';
+    if (data.stale) status.textContent += ' Latest refresh failed. Showing the last successful collection.';
     results.replaceChildren(...data.items.map(item => {
       const card = node('article', 'batch-card');
       card.append(node('h2', '', item.name));
       if (item.categories?.length) card.append(node('p', 'batch-meta', item.categories.join(' · ')));
+      const price = item.postDiscountPrice ?? item.price;
+      if (price != null) card.append(node('p', 'batch-fee', displayMoney(price, 'INR')));
+      if (item.duration && item.durationType) {
+        const unit = item.durationType + (item.duration === 1 ? '' : 's');
+        card.append(node('p', 'batch-meta', item.duration + ' ' + unit));
+      }
       card.append(external('View on PW', item.sourceUrl));
       return card;
     }));
@@ -312,9 +319,11 @@ async function loadBatches() {
             if (parts.length) { scheduleBody.append(node('p','',parts.join(' · '))); scheduleCount++; }
           }
           for (const subject of sectionSubjects) {
-            const count = Number(subject.lectureCount);
-            if (subject.name && Number.isFinite(count) && count >= 0) {
-              scheduleBody.append(node('p','',`${subject.name}: ${count} ${count === 1 ? 'lecture' : 'lectures'}`));
+            const count = subject.lectureCount;
+            if (subject.name && Number.isInteger(count) && count >= 0) {
+              const teachers = (subject.teachers || []).map(teacher => teacher.name).filter(Boolean);
+              const row = `${subject.name}: ${count} ${count === 1 ? 'lecture' : 'lectures'}`;
+              scheduleBody.append(node('p','',teachers.length ? row + ' · ' + teachers.join(', ') : row));
               scheduleCount++;
             }
           }
@@ -403,7 +412,8 @@ async function loadCatalogStatus() {
   const request = ++catalogStatusRequest;
   try {
     const response = await fetch('/api/catalog/status', {cache: 'no-store'});
-    if (request !== catalogStatusRequest || !response.ok) return;
+    if (request !== catalogStatusRequest) return;
+    if (!response.ok) throw new Error('Catalog status unavailable');
     const status = await response.json();
     if (request !== catalogStatusRequest) return;
     const last = status.lastSuccess;
@@ -416,7 +426,13 @@ async function loadCatalogStatus() {
     }
     const summary = last.summary || {};
     const count = Number.isInteger(summary.activeBatches) ? summary.activeBatches.toLocaleString() : status.batchCount.toLocaleString();
-    const note = latest?.status === 'failed' ? ' Latest attempt failed; showing the previous successful snapshot.' : '';
+    const hoursSinceSuccess = (Date.now() - Date.parse(last.finishedAt)) / 3600000;
+    const hoursSinceStart = (Date.now() - Date.parse(latest?.startedAt)) / 3600000;
+    let note = '';
+    if (latest?.status === 'failed') note = ' Latest attempt failed (' + (latest.errorCode || 'see Actions log') + ').';
+    if (latest?.status === 'running') note = hoursSinceStart >= 1.5 ? ' Latest attempt appears interrupted.' : ' Refresh in progress.';
+    if (hoursSinceSuccess >= 30) note += ' Catalog is overdue for its daily refresh.';
+    if (summary.detailSnapshotsUnavailable > 0) note += ' Some batch details could not be refreshed.';
     $('#catalog-sync-status').textContent = `Last successful sync: ${observed(last.finishedAt)} · ${count} active batches.${note}`;
   } catch {
     if (request === catalogStatusRequest) $('#catalog-sync-status').textContent = 'Catalog sync status is temporarily unavailable.';

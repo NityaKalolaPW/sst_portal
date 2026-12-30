@@ -25,6 +25,41 @@ def expected_obsolete_listing(error):
                 and path in EXPECTED_REDIRECT_PATHS))
 
 
+def distinct_duplicate_listings(group):
+    """Count repeated batch IDs only when their listing priorities differ."""
+    by_batch = {}
+    for page in group['pages'].values():
+        priorities = page.get('priorities', [])
+        if len(priorities) != len(page['ids']):
+            return 0
+        for bid, priority in zip(page['ids'], priorities):
+            by_batch.setdefault(bid, []).append(priority)
+    duplicates = [priorities for priorities in by_batch.values() if len(priorities) > 1]
+    if any(any(type(priority) is not int for priority in positions)
+           or len(set(positions)) != len(positions) for positions in duplicates):
+        return 0
+    return sum(len(positions)-1 for positions in duplicates)
+
+
+def pagination_issue(group):
+    pages, expected, limit = group['pages'], group['expected'], group['limit']
+    if expected and not limit:
+        return 'Missing pagination limit'
+    count = max(1, (expected + limit - 1) // limit) if limit else 1
+    if set(pages) != {str(page) for page in range(1, count + 1)}:
+        return 'Missing pagination page'
+    if any(page['rows'] != page['validIds'] or page['validIds'] != len(page['ids']) for page in pages.values()):
+        return 'Invalid batch rows'
+    ids = [bid for page in pages.values() for bid in page['ids']]
+    if len(ids) != expected or any(page.get('expected', expected) != expected or page.get('limit', limit) != limit
+                                   for page in pages.values()):
+        return 'Source count mismatch or repeated page'
+    repeated = expected - len(set(ids))
+    if repeated and not (group.get('duplicateListingsVerified') == repeated == distinct_duplicate_listings(group)):
+        return 'Source count mismatch or repeated page'
+    return None
+
+
 def load_snapshot(folder, now=None, minimum_groups=10):
     from src.public_catalog import normalized_batch
     folder = Path(folder)
@@ -36,23 +71,15 @@ def load_snapshot(folder, now=None, minimum_groups=10):
         raise ValueError('Discovery is incomplete')
     if any(not expected_obsolete_listing(e) for e in discovery.get('errors', [])):
         raise ValueError('Unexpected source discovery failure; review before publishing')
-    if audit.get('errors') or audit.get('conflicts') or len(groups) < minimum_groups:
+    if audit.get('conflicts') or len(groups) < minimum_groups:
         raise ValueError('Collection has errors, conflicts, or insufficient coverage')
     observed = set()
     for group in groups.values():
-        pages = group['pages']
-        limit, expected = group['limit'], group['expected']
-        count = max(1, (expected + limit - 1) // limit) if limit else 1
-        if expected and not limit:
-            raise ValueError('Missing pagination limit')
-        if set(pages) != {str(p) for p in range(1, count + 1)}:
-            raise ValueError('Missing pagination page')
-        ids = [bid for page in pages.values() for bid in page['ids']]
-        if any(page['rows'] != page['validIds'] or page['validIds'] != len(page['ids']) for page in pages.values()):
-            raise ValueError('Invalid batch rows')
-        if len(ids) != expected or len(set(ids)) != expected:
-            raise ValueError('Source count mismatch or repeated page')
-        observed.update(ids)
+        if issue := pagination_issue(group):
+            raise ValueError(issue)
+        observed.update(bid for page in group['pages'].values() for bid in page['ids'])
+    if audit.get('errors'):
+        raise ValueError('Collection has errors, conflicts, or insufficient coverage')
     if observed != set(records) or not records:
         raise ValueError('Batch identity coverage mismatch')
     active = {}
@@ -75,7 +102,8 @@ def load_snapshot(folder, now=None, minimum_groups=10):
     if not active:
         raise ValueError('No active batches; refusing empty publication')
     return active, {'activeBatches': len(active), 'groups': len(groups),
-                    'categoryQueries': len(discovery['categories']),
+                    'categoryQueries': len(discovery['categories']), 'recoveredGroups': audit.get('recoveredGroups', 0),
+                    'duplicateListingRows': sum(group.get('duplicateListingsVerified', 0) for group in groups.values()),
                     'discoveryWarnings': discovery.get('errors', []),
                     'scope': 'reachable public catalog; exact source status Active'}
 
@@ -161,11 +189,40 @@ def batch_changes(previous, current):
         else:
             walk(old[data_key], new[data_key], 'details')
             if isinstance(old.get('sections'),dict) and isinstance(new.get('sections'),dict):
-                walk(old['sections'],new['sections'],'details.sections')
+                left, right = (dict(snapshot['sections']) for snapshot in (old, new))
+                for sections in (left, right):
+                    subjects = sections.get('subjects')
+                    if not isinstance(subjects,list):
+                        continue
+                    names = [subject.get('name') for subject in subjects if isinstance(subject,dict)]
+                    if len(names) == len(subjects) and all(names) and len(set(names)) == len(names):
+                        sections['subjects'] = {
+                            subject['name']:{**subject, 'teachers':sorted({
+                                teacher['name'] for teacher in subject.get('teachers',[]) if teacher.get('name')
+                            })} for subject in subjects
+                        }
+                walk(left,right,'details.sections')
     old, new = previous.get('freeContentSnapshot'), current.get('freeContentSnapshot')
     if isinstance(old,dict) and isinstance(new,dict) and old.get('status') in ('ok','stale') and new.get('status')=='ok' and isinstance(old.get('items'),list) and isinstance(new.get('items'),list):
         walk(old['items'],new['items'],'freeContent')
     return changes
+
+
+def test_series_changes(previous, current):
+    if not previous or current['status'] != 'ok':
+        return []
+    prior = {item.get('key', item['sourceUrl']):item for item in previous['items']}
+    alerts = []
+    for item in current['items']:
+        key = item.get('key', item['sourceUrl'])
+        existing = prior.get(key)
+        if item.get('key') and existing is None and not previous.get('includesPasses'):
+            continue
+        changes = batch_changes(existing, item) if existing else []
+        if existing is None or changes:
+            alerts.append({'key':key, 'name':item['name'], 'sourceUrl':item['sourceUrl'],
+                           'kind':'changed' if existing else 'new', 'changes':changes})
+    return alerts
 
 
 def validate_connection_target(user, host):
@@ -203,6 +260,14 @@ class CatalogStore:
         from psycopg.types.json import Jsonb
         with self.db.transaction():
             self.db.execute('SET LOCAL ROLE sst_connect_backend')
+            self.db.execute('SELECT pg_advisory_xact_lock(746383430)')
+            row = self.db.execute("""SELECT summary->'testSeriesSnapshot'
+                FROM sst_connect.catalog_sync_runs
+                WHERE id<>%s AND summary->'testSeriesSnapshot'->>'status'='ok'
+                ORDER BY started_at DESC LIMIT 1""", (run_id,)).fetchone()
+            previous = row[0] if row else None
+            snapshot = {**snapshot, 'alerts':test_series_changes(previous, snapshot),
+                        'baselineAt':previous['observedAt'] if previous else None}
             self.db.execute("""UPDATE sst_connect.catalog_sync_runs
                 SET summary=coalesce(summary, '{}'::jsonb) || %s
                 WHERE id=%s AND status='running'""",
@@ -215,10 +280,11 @@ class CatalogStore:
             self.db.execute("SET LOCAL statement_timeout='30s'")
             self.db.execute("SET LOCAL lock_timeout='5s'")
             self.db.execute('SELECT pg_advisory_xact_lock(746383430)')
-            previous = self.db.execute("SELECT summary FROM sst_connect.catalog_sync_runs WHERE status='success' ORDER BY finished_at DESC LIMIT 1").fetchone()
+            previous = self.db.execute("SELECT summary,finished_at,id FROM sst_connect.catalog_sync_runs WHERE status='success' ORDER BY finished_at DESC LIMIT 1").fetchone()
             check_baseline(summary, previous[0] if previous else None)
             changes = {'added': 0, 'changed': 0, 'unchanged': 0}
-            old = {row[0]:(row[1],row[2]) for row in self.db.execute('SELECT batch_id,content_hash,payload FROM sst_connect.catalog_batches').fetchall()}
+            old = {row[0]:(row[1],row[2],row[3]) for row in self.db.execute(
+                'SELECT batch_id,content_hash,payload,last_seen_run FROM sst_connect.catalog_batches').fetchall()}
             rows = []
             alerts = []
             stale_plans = 0
@@ -232,9 +298,9 @@ class CatalogStore:
                 stale_details += int(stale)
                 payload, stale = preserve_failed_snapshot(payload, previous_payload, 'freeContentSnapshot', 'items', list)
                 stale_free_content += int(stale)
-                if bid not in old:
+                if previous and bid not in old:
                     alerts.append((run_id,bid,payload['name'],'new',Jsonb([])))
-                else:
+                elif previous and old[bid][2] == previous[2]:
                     differences = batch_changes(previous_payload, payload)
                     if differences:
                         alerts.append((run_id,bid,payload['name'],'changed',Jsonb(differences)))
@@ -255,7 +321,8 @@ class CatalogStore:
                         ON CONFLICT (run_id,batch_id) DO NOTHING''', alerts)
             summary = {**summary, **changes, 'planSnapshotsStale': stale_plans,
                        'detailSnapshotsStale': stale_details, 'freeContentSnapshotsStale': stale_free_content,
-                       'alerts':len(alerts), 'notSeenThisRunPreserved': len(set(old) - set(batches))}
+                       'alerts':len(alerts), 'notSeenThisRunPreserved': len(set(old) - set(batches)),
+                       'batchBaselineAt':previous[1].isoformat() if previous else None}
             self.db.execute("""UPDATE sst_connect.catalog_sync_runs
                 SET status='success',finished_at=now(),summary=coalesce(summary, '{}'::jsonb) || %s
                 WHERE id=%s AND status='running'""", (Jsonb(summary), run_id))

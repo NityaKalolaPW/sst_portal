@@ -201,6 +201,24 @@ function alertValue(value) {
   return content + (value.truncated ? '… (truncated)' : '');
 }
 
+function alertDate(value) {
+  const date = new Date(value ?? NaN);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString('en-IN', {
+    timeZone:'Asia/Kolkata', dateStyle:'medium', timeStyle:'short'
+  }) + ' IST' : '';
+}
+
+function alertFieldLabel(value) {
+  const subject = value.match(/^details\.sections\.subjects\.(.+)\.(lectureCount|teachers|schedules)$/);
+  if (subject) return subject[1] + ' · ' + {
+    lectureCount:'Lecture count', teachers:'Teachers', schedules:'Schedule'
+  }[subject[2]];
+  if (value.startsWith('plans.')) return 'Plan · ' + value.split('.').slice(2).join(' · ').replace(/([a-z])([A-Z])/g, '$1 $2');
+  return {postDiscountPrice:'Advertised price', price:'Listed price', duration:'Duration', 'fee.total':'Batch fee',
+    registrationEndDate:'Registration deadline', description:'Description', categories:'Categories',
+    freeContent:'Free content', name:'Name'}[value] || value;
+}
+
 async function refreshBatchAlerts() {
   if (!user) return;
   const request=++batchAlertRequest, offset=batchAlertOffset;
@@ -212,20 +230,30 @@ async function refreshBatchAlerts() {
     list.replaceChildren();
     for (const alert of data.items) {
       const card=element('article','batch-alert');
-      card.append(element('h3','',`${alert.kind === 'new' ? 'New batch' : 'Batch updated'}: ${alert.batchName}`));
-      const date=new Date(alert.createdAt);
-      const time=Number.isFinite(date.getTime()) ? date.toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'})+' IST' : 'Time unavailable';
-      card.append(element('p','muted small',`Batch ID: ${alert.batchId} · ${time}`));
-      const openBatch=element('button','secondary-button','View batch');
-      openBatch.type='button';
-      openBatch.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('sst:open-batch',{detail:alert.batchId})));
-      card.append(openBatch);
+      const isSeries = alert.catalogType === 'testSeries';
+      const title = isSeries ? (alert.kind === 'new' ? 'New test series' : 'Test series updated')
+        : (alert.kind === 'new' ? 'New batch' : 'Batch updated');
+      card.append(element('h3','',title + ': ' + alert.batchName));
+      const time = alertDate(alert.createdAt);
+      const baseline = alertDate(alert.baselineAt);
+      if (time) card.append(element('p','muted small','Observed ' + time));
+      if (baseline && alert.kind === 'changed') card.append(element('p','muted small','Compared with ' + baseline));
+      if (isSeries) {
+        const link = element('a','secondary-button','View test series catalog');
+        link.href = '#test-series';
+        card.append(link);
+      } else {
+        const openBatch=element('button','secondary-button','View batch');
+        openBatch.type='button';
+        openBatch.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('sst:open-batch',{detail:alert.batchId})));
+        card.append(openBatch);
+      }
       if (alert.kind === 'changed' && Array.isArray(alert.changes)) {
         const changes=element('details','');
         changes.append(element('summary','',`${alert.changes.length} change${alert.changes.length===1?'':'s'}`));
         for (const change of alert.changes) {
           const entry=element('div','batch-alert-change');
-          entry.append(element('strong','',change.field),element('p','batch-alert-value',`Previous: ${alertValue(change.before)}`),element('p','batch-alert-value',`Current: ${alertValue(change.after)}`));
+          entry.append(element('strong','',alertFieldLabel(change.field)),element('p','batch-alert-value',`Previous: ${alertValue(change.before)}`),element('p','batch-alert-value',`Current: ${alertValue(change.after)}`));
           changes.append(entry);
         }
         card.append(changes);

@@ -14,6 +14,31 @@ from src import public_catalog
 from src.catalog_sync import CatalogStore, connect, load_snapshot
 
 
+def write_health_summary(result):
+    destination = os.environ.get('GITHUB_STEP_SUMMARY')
+    if not destination:
+        return
+    labels = {
+        'status':'Batch sync', 'errorCode':'Failure reason', 'testSeriesStatus':'Test series',
+        'testSeriesEntries':'Test series entries', 'activeBatches':'Active batches',
+        'recoveredGroups':'Listing groups recovered', 'duplicateListingRows':'Confirmed duplicate listings merged',
+        'planSnapshotsUnavailable':'Plan refreshes unavailable',
+        'detailSnapshotsUnavailable':'Batch detail refreshes unavailable',
+        'freeContentSnapshotsUnavailable':'Demo refreshes unavailable', 'alerts':'Batch change alerts',
+    }
+    try:
+        with open(destination, 'a', encoding='utf-8') as report:
+            report.write('## PW catalog sync\n\n')
+            for key, label in labels.items():
+                if key in result:
+                    report.write(f'- {label}: {result[key]}\n')
+            for group in result.get('paginationIssues', []):
+                report.write(f'- Group `{group["groupId"]}`: {group["reason"]} '
+                             f'({group["rows"]} rows, {group["unique"]} unique, {group["expected"]} expected)\n')
+    except OSError:
+        print('Catalog health summary could not be written', file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -29,6 +54,7 @@ def main():
     folder.mkdir(parents=True, exist_ok=False)
     db = store = None
     started = False
+    test_status = {}
     stage = 'database_configuration'
     try:
         if args.write_db:
@@ -41,11 +67,16 @@ def main():
         public_catalog.configure(folder)
         try:
             test_series = public_catalog.collect_test_series()
-            if store:
-                store.publish_test_series(run_id, test_series)
-            print(f'TEST_SERIES entries={len(test_series["items"])}', flush=True)
         except Exception as error:
-            print(f'TEST_SERIES unavailable error_type={type(error).__name__}', flush=True)
+            test_series = {'status':'unavailable'}
+            print(f'::warning::TEST_SERIES unavailable error_type={type(error).__name__}', flush=True)
+        else:
+            print(f'TEST_SERIES entries={len(test_series["items"])}', flush=True)
+        test_status = {'testSeriesStatus':test_series['status'], 'testSeriesEntries':len(test_series.get('items', []))}
+        if store:
+            stage = 'test_series_publication'
+            store.publish_test_series(run_id, test_series)
+        stage = 'public_catalog_discovery'
         public_catalog.discover()
         # Separate discovery warnings from API/pagination failures.
         public_catalog.errors.clear()
@@ -73,9 +104,10 @@ def main():
             stage = 'database_publication'
             summary = store.publish(run_id, batches, summary)
         public_catalog.report()
-        result = {'runId': run_id, 'status': 'success' if store else 'dry_run', **summary}
+        result = {'runId': run_id, 'status': 'success' if store else 'dry_run', **summary, **test_status}
         (folder / 'sync-result.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
         print(json.dumps(result))
+        write_health_summary(result)
         return 0
     except Exception as error:
         # Exception messages/DSNs/source bodies must never reach CI logs.
@@ -99,6 +131,7 @@ def main():
         reason = safe_reasons.get(detail)
         code = reason or {
             'database_configuration': 'database_secret_or_connection_failed',
+            'test_series_publication': 'test_series_publication_failed',
             'public_catalog_discovery': 'public_catalog_discovery_failed',
             'public_catalog_collection': 'public_catalog_collection_failed',
             'snapshot_validation': 'snapshot_validation_failed',
@@ -110,7 +143,12 @@ def main():
         if store and started:
             try: store.fail(run_id, code)
             except Exception: pass
-        result = {'runId': run_id, 'status': 'failed', 'errorCode': code}
+        result = {'runId': run_id, 'status': 'failed', 'errorCode': code, **test_status}
+        audit_path = folder / 'collection-audit.json'
+        if audit_path.exists():
+            audit = json.loads(audit_path.read_text(encoding='utf-8'))
+            if audit.get('paginationIssues'):
+                result['paginationIssues'] = audit['paginationIssues'][:15]
         if code == 'new_source_discovery_gap':
             try:
                 discovery = json.loads((folder / 'discovery.json').read_text(encoding='utf-8'))
@@ -123,6 +161,7 @@ def main():
                 result['discoveryGaps'] = 'details_unavailable'
         (folder / 'sync-result.json').write_text(json.dumps(result), encoding='utf-8')
         print(json.dumps(result), file=sys.stderr)
+        write_health_summary(result)
         return 1
     finally:
         if db: db.close()

@@ -52,7 +52,8 @@ def safe_url(url):
     if p.scheme!='https' or p.username or p.password or p.port not in (None,443):
         raise ValueError('Unexpected URL protocol/credentials')
     if p.hostname=='www.pw.live':
-        if p.path == TEST_SERIES_PATH and (not p.query or TEST_SERIES_TAG.fullmatch(p.query)):
+        if ((p.path == TEST_SERIES_PATH and (not p.query or TEST_SERIES_TAG.fullmatch(p.query)))
+                or (p.path == '/test-series' and not p.query)):
             return url
         if not (p.path=='/robots.txt' or p.path=='/sitemap.xml' or p.path.startswith('/sitemaps/pwlive/')
                 or re.fullmatch(r'/[a-z0-9/-]+/batches(?:/[a-z0-9-]+)?/?',p.path)):
@@ -261,41 +262,94 @@ def collect_test_series():
                 found.add(path)
         if not found and not tag:
             raise ValueError('Test series listing did not contain any entries')
+    pass_url = SITE + '/test-series'
+    pass_page, _ = read_index(pass_url)
+    saw_pass_cards = False
+    for chunk in flight_nodes(pass_page):
+        for entry in objects(chunk):
+            cards = entry.get('testPassCardsV2')
+            if not isinstance(cards, list):
+                continue
+            saw_pass_cards = True
+            for card in cards:
+                if not isinstance(card, dict):
+                    continue
+                key, name = card.get('planId'), card.get('name')
+                if not isinstance(key, str) or not re.fullmatch(r'[0-9a-f]{24}', key) or not isinstance(name, str) or not plain(name):
+                    continue
+                item = {'key':key, 'name':plain(name)[:300], 'sourceUrl':pass_url, 'categories':{'Real Test Pass'}}
+                for field in ('price','postDiscountPrice','duration'):
+                    value = card.get(field)
+                    if type(value) in (int,float,Decimal) and 0 <= value <= 10000000:
+                        item[field] = float(value)
+                unit = card.get('durationType')
+                if isinstance(unit, str) and unit.lower() in ('day','week','month','year'):
+                    item['durationType'] = unit.lower()
+                items[key] = item
+    if not saw_pass_cards or not any(item.get('key') for item in items.values()):
+        raise ValueError('Public test pass cards unavailable')
     if len(items) > 1000:
         raise ValueError('Unexpected test series catalog size')
     for item in items.values():
         item['categories'] = sorted(item['categories'], key=str.casefold)
-    return {'status': 'ok', 'observedAt': observed_at,
+    return {'status': 'ok', 'observedAt': observed_at, 'includesPasses':True,
             'items': sorted(items.values(), key=lambda item: (item['name'].casefold(), item['sourceUrl']))}
 
 
 def collect(discovery_name='discovery.json'):
+    from src.catalog_sync import distinct_duplicate_listings, pagination_issue
+
     discovery=read(discovery_name,{})
     categories=discovery.get('categories',{})
     if not categories:raise ValueError('Run discovery first')
     groups={};batches={};conflicts=[]
-    def ingest(group,meta,source,page):
+    records_by_group = {}
+
+    def ingest(group,meta,source,page, group_index=groups, observations=records_by_group):
         gid=group.get('id') or source
         pagination=group.get('paginate') or {}
-        info=groups.setdefault(gid,{'id':gid,'name':group.get('displayName') or group.get('name'),
+        info=group_index.setdefault(gid,{'id':gid,'name':group.get('displayName') or group.get('name'),
             'pageSlug':group.get('pageSlug'),'expected':0,'limit':0,'pages':{},'sources':[]})
         if source not in info['sources']:info['sources'].append(source)
-        info['expected']=max(info['expected'],int(pagination.get('totalCount') or 0))
-        info['limit']=max(info['limit'],int(pagination.get('limit') or 0))
+        expected = int(pagination.get('totalCount') or 0)
+        limit = int(pagination.get('limit') or 0)
+        if expected < 0 or limit < 0:
+            raise ValueError('Invalid pagination metadata')
+        if page == 1:
+            previous = info.get('firstSource')
+            # Parent category responses can repeat the same group. Prefer its
+            # own page 1 and keep its rows and pagination metadata together.
+            if previous is not None and (previous != gid, previous) <= (source != gid, source):
+                return
+            info.update(expected=expected, limit=limit, firstSource=source)
         rows=group.get('batches') or []
-        ids=[]
+        page_records, priorities = [], []
         for item in rows:
             batch=item.get('batchId')
             if not isinstance(batch,dict) or not re.fullmatch(r'[0-9a-f]{24}',str(batch.get('_id',''))):continue
-            bid=batch['_id'];ids.append(bid)
-            observation={'batch':batch,'sourceUrl':meta['url'],'observedAt':meta['observedAt'],'groups':[gid]}
-            if bid not in batches:batches[bid]=observation
-            else:
-                previous=batches[bid]
-                if gid not in previous['groups']:previous['groups'].append(gid)
-                for field in ('name','status','slug','organizationId'):
-                    if previous['batch'].get(field)!=batch.get(field):conflicts.append({'batchId':bid,'field':field})
-        info['pages'][str(page)]={'rows':len(rows),'validIds':len(ids),'ids':ids,'observedAt':meta['observedAt']}
+            page_records.append({'batch':batch,'sourceUrl':meta['url'],'observedAt':meta['observedAt'],'groups':[gid]})
+            priorities.append(item.get('priority') if type(item.get('priority')) is int else None)
+        ids = [record['batch']['_id'] for record in page_records]
+        observations.setdefault(gid, {})[page] = page_records
+        info['pages'][str(page)]={'rows':len(rows),'validIds':len(ids),'ids':ids,'observedAt':meta['observedAt'],
+                                 'expected':expected,'limit':limit,'priorities':priorities}
+
+    def page_count(info):
+        return max(1, ceil(info['expected']/info['limit'])) if info['limit'] else 1
+
+    def matching_group(data, gid):
+        if not isinstance(data, list):
+            raise ValueError('ListingDataNotArray')
+        matches = [group for group in data if group.get('id') == gid]
+        if len(matches) != 1:
+            raise ValueError('ExpectedGroupAbsentOrRepeated')
+        return matches[0]
+
+    def listing_signature(info):
+        return (info['expected'],info['limit'],sorted(
+            (page, value['ids'], value['priorities']) for page, value in info['pages'].items()
+        ))
+
     def fetch_first(cid):
         data,meta=api(list_api(cid,1));return cid,data,meta
     for cid,data,meta in parallel(sorted(categories),fetch_first):
@@ -303,12 +357,11 @@ def collect(discovery_name='discovery.json'):
         for group in data:ingest(group,meta,cid,1)
     tasks=[]
     for gid,group in groups.items():
-        count,limit=group['expected'],group['limit']
-        if count and not limit:errors.append({'item':gid,'error':'MissingPageLimit'});continue
-        pages=ceil(count/limit) if limit else 1
+        pages=page_count(group)
         if pages>1000:raise ValueError('Unexpected page count')
         tasks.extend((gid,page) for page in range(2,pages+1))
-    print(f'CATALOG category_queries={len(categories)} groups={len(groups)} page_tasks={len(tasks)} first_page_batches={len(batches)}',flush=True)
+    seen_ids = {bid for group in groups.values() for bid in group['pages']['1']['ids']}
+    print(f'CATALOG category_queries={len(categories)} groups={len(groups)} page_tasks={len(tasks)} first_page_batches={len(seen_ids)}',flush=True)
     def fetch_page(task):
         gid,page=task;data,meta=api(list_api(gid,page));return gid,page,data,meta
     completed=0
@@ -318,26 +371,87 @@ def collect(discovery_name='discovery.json'):
             gid,page=pending[future]
             try:
                 gid,page,data,meta=future.result()
-                if not isinstance(data,list):raise ValueError('ListingDataNotArray')
-                matched=False
-                for group in data:
-                    if group.get('id',gid)==gid:ingest(group,meta,gid,page);matched=True
-                if not matched:errors.append({'item':[gid,page],'error':'ExpectedGroupAbsent'})
+                ingest(matching_group(data,gid),meta,gid,page)
+                seen_ids.update(groups[gid]['pages'][str(page)]['ids'])
             except Exception as error:errors.append({'item':[gid,page],'error':type(error).__name__,'status':getattr(error,'code',None)})
             completed+=1
             if completed%50==0 or completed==len(tasks):
                 kinds=Counter(f"{e['error']}:{e.get('status','')}" for e in errors)
-                print(f'CATALOG pages={completed}/{len(tasks)} unique_batches={len(batches)} errors={len(errors)} error_types={dict(kinds)}',flush=True)
+                print(f'CATALOG pages={completed}/{len(tasks)} unique_batches={len(seen_ids)} errors={len(errors)} error_types={dict(kinds)}',flush=True)
+
+    # Listings are mutable while a crawl is running. Replace only inconsistent
+    # groups with a fresh contiguous read. Never mix the retry with old pages.
+    recovered = set()
+    retry_budget = 180
+    for gid in sorted(groups):
+        original = groups[gid]
+        if not pagination_issue(original):
+            continue
+        previous = original
+        for _ in range(2):
+            if retry_budget < page_count(original):
+                break
+            fresh_groups, fresh_records = {}, {}
+            try:
+                retry_budget -= 1
+                data, meta = api(list_api(gid, 1), cache_response=False)
+                ingest(matching_group(data,gid),meta,gid,1,fresh_groups,fresh_records)
+                fresh = fresh_groups[gid]
+                count = page_count(fresh)
+                if count - 1 > retry_budget:
+                    break
+                for page in range(2, count + 1):
+                    retry_budget -= 1
+                    data, meta = api(list_api(gid,page), cache_response=False)
+                    ingest(matching_group(data,gid),meta,gid,page,fresh_groups,fresh_records)
+            except (OSError, ValueError) as error:
+                print(f'CATALOG recovery group={gid} status=unavailable error={type(error).__name__}',flush=True)
+                continue
+            duplicates = distinct_duplicate_listings(fresh)
+            if duplicates and listing_signature(fresh) == listing_signature(previous):
+                fresh['duplicateListingsVerified'] = duplicates
+            previous = fresh
+            if not pagination_issue(fresh):
+                fresh['sources'] = sorted(set(original['sources']) | {gid})
+                groups[gid] = fresh
+                records_by_group[gid] = fresh_records[gid]
+                recovered.add(gid)
+                print(f'CATALOG recovery group={gid} status=recovered pages={count} duplicate_listings={duplicates if fresh.get("duplicateListingsVerified") else 0}',flush=True)
+                break
+
+    errors[:] = [entry for entry in errors if not (isinstance(entry['item'],list) and entry['item'][0] in recovered)]
+    for gid, pages in sorted(records_by_group.items()):
+        for page in sorted(pages):
+            for observation in pages[page]:
+                batch = observation['batch']
+                bid = batch['_id']
+                if bid not in batches:
+                    batches[bid] = observation
+                    continue
+                previous = batches[bid]
+                if gid not in previous['groups']:
+                    previous['groups'].append(gid)
+                for field in ('name','status','slug','organizationId'):
+                    if previous['batch'].get(field) != batch.get(field):
+                        conflicts.append({'batchId':bid,'field':field})
+
+    pagination_issues = []
     for group in groups.values():
-        expected_pages=ceil(group['expected']/group['limit']) if group['limit'] else 1
+        expected_pages=page_count(group)
         group['missingPages']=[p for p in range(1,expected_pages+1) if str(p) not in group['pages']]
         group['rowsObserved']=sum(v['rows'] for v in group['pages'].values())
         group['uniqueIds']=len({bid for page in group['pages'].values() for bid in page['ids']})
-        group['completeByReportedCount']=not group['missingPages'] and group['rowsObserved']==group['expected']
+        issue = pagination_issue(group)
+        group['completeByReportedCount'] = not issue
+        if issue:
+            pagination_issues.append({'groupId':group['id'], 'reason':issue, 'expected':group['expected'],
+                'rows':group['rowsObserved'], 'unique':group['uniqueIds'], 'missingPages':group['missingPages'][:10],
+                'reportedCounts':sorted({page['expected'] for page in group['pages'].values()})[:10]})
     write('listing-batches.json',batches);write('groups.json',groups)
     write('collection-audit.json',{'errors':errors,'conflicts':conflicts,'groups':len(groups),'batches':len(batches),
         'statusCounts':dict(Counter(v['batch'].get('status') for v in batches.values())),
-        'completeGroups':sum(g['completeByReportedCount'] for g in groups.values()),'httpStats':stats})
+        'completeGroups':sum(g['completeByReportedCount'] for g in groups.values()),'httpStats':stats,
+        'recoveredGroups':len(recovered),'paginationIssues':pagination_issues})
 
 
 def normalized_batch(record):
@@ -479,7 +593,7 @@ def public_subject_sections(data):
             if not teacher_name:
                 teacher_name = ' '.join(plain(teacher[k]) for k in ('firstName','lastName') if isinstance(teacher.get(k), str)).strip()
             if teacher_name:
-                teachers.append({'name':teacher_name, 'subject':plain(teacher['subject']) if isinstance(teacher.get('subject'),str) else None})
+                teachers.append({'name':teacher_name, 'subject':name or None})
         schedules = []
         for key in ('schedules','batchDescriptionSchedules'):
             for entry in subject.get(key, []) if isinstance(subject.get(key), list) else []:
@@ -511,7 +625,9 @@ def public_subject_sections(data):
 def collect_detail_snapshots(batch_ids):
     def fetch(bid):
         try:
-            data, meta = api(API + '/v3/batches/' + bid + '/details')
+            # This public response also includes teacher account fields. Keep
+            # only the projected schedule, names and public batch details.
+            data, meta = api(API + '/v3/batches/' + bid + '/details', cache_response=False)
             if not isinstance(data, dict) or data.get('_id') != bid:
                 raise ValueError('Unexpected batch detail identity')
             value = normalized_batch({'batch':data, 'sourceUrl':meta['url'],

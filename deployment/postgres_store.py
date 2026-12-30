@@ -286,7 +286,10 @@ class PostgresStore:
         if not isinstance(query, str) or len(query) > 120:
             raise ValueError('Test series search is too long')
         with self.connection() as db:
-            row = db.execute("""SELECT summary->'testSeriesSnapshot' AS snapshot
+            row = db.execute("""SELECT summary->'testSeriesSnapshot' AS snapshot,
+                (SELECT summary->'testSeriesSnapshot'->>'status'
+                 FROM sst_connect.catalog_sync_runs WHERE summary ? 'testSeriesSnapshot'
+                 ORDER BY started_at DESC LIMIT 1) AS latest_status
                 FROM sst_connect.catalog_sync_runs
                 WHERE summary->'testSeriesSnapshot'->>'status'='ok'
                 ORDER BY started_at DESC LIMIT 1""").fetchone()
@@ -300,7 +303,7 @@ class PostgresStore:
                 f' {phrase} ' in f' {catalog_search_phrase(field)} '
                 for field in [item['name'], *item['categories']]
             )]
-        return {'items': items, 'observedAt': snapshot['observedAt']}
+        return {'items': items, 'observedAt': snapshot['observedAt'], 'stale':row.get('latest_status') == 'unavailable'}
 
     def catalog_batch_detail(self, batch_id):
         if not isinstance(batch_id, str) or not re.fullmatch(r'[0-9a-f]{24}', batch_id):
@@ -318,11 +321,21 @@ class PostgresStore:
         if type(offset) is not int or not 0 <= offset <= 1000000 or type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError('Invalid alert page')
         with self.connection() as db:
-            rows=db.execute('''SELECT a.batch_id AS "batchId",a.batch_name AS "batchName",
-                a.kind,a.changes,a.created_at AS "createdAt"
-                FROM sst_connect.catalog_change_alerts a
-                JOIN sst_connect.catalog_sync_runs r ON r.id=a.run_id AND r.status='success'
-                ORDER BY a.created_at DESC,a.batch_id LIMIT %s OFFSET %s''', (limit+1,offset)).fetchall()
+            rows=db.execute('''SELECT "batchId","batchName",kind,changes,"createdAt","sourceUrl","baselineAt","catalogType"
+                FROM (
+                    SELECT a.batch_id AS "batchId",a.batch_name AS "batchName",a.kind,a.changes,
+                           a.created_at AS "createdAt",NULL::text AS "sourceUrl",
+                           r.summary->>'batchBaselineAt' AS "baselineAt",'batch' AS "catalogType",a.batch_id AS sort_key
+                    FROM sst_connect.catalog_change_alerts a
+                    JOIN sst_connect.catalog_sync_runs r ON r.id=a.run_id AND r.status='success'
+                    UNION ALL
+                    SELECT NULL, alert->>'name',alert->>'kind',alert->'changes',
+                           (r.summary->'testSeriesSnapshot'->>'observedAt')::timestamptz,alert->>'sourceUrl',
+                           r.summary->'testSeriesSnapshot'->>'baselineAt','testSeries',alert->>'key'
+                    FROM sst_connect.catalog_sync_runs r
+                    CROSS JOIN LATERAL jsonb_array_elements(r.summary->'testSeriesSnapshot'->'alerts') AS alerts(alert)
+                ) AS changes_feed
+                ORDER BY "createdAt" DESC,"catalogType",sort_key LIMIT %s OFFSET %s''', (limit+1,offset)).fetchall()
         items=rows[:limit]
         for row in items:
             row['createdAt']=row['createdAt'].isoformat()
@@ -334,7 +347,9 @@ class PostgresStore:
                 FROM sst_connect.catalog_sync_runs ORDER BY started_at DESC LIMIT 1''').fetchone()
             success=db.execute('''SELECT finished_at,summary - 'testSeriesSnapshot' AS summary FROM sst_connect.catalog_sync_runs
                 WHERE status='success' ORDER BY finished_at DESC LIMIT 1''').fetchone()
-            count=db.execute('SELECT count(*) AS count FROM sst_connect.catalog_batches').fetchone()['count']
+            count=db.execute('''SELECT count(*) AS count FROM sst_connect.catalog_batches
+                WHERE last_seen_run=(SELECT id FROM sst_connect.catalog_sync_runs
+                    WHERE status='success' ORDER BY finished_at DESC LIMIT 1)''').fetchone()['count']
         def iso(value): return value.isoformat() if value else None
         return {'batchCount':count,
             'latestAttempt':({'status':latest['status'],'startedAt':iso(latest['started_at']),
