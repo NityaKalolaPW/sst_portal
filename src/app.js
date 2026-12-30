@@ -196,7 +196,10 @@ async function loadTestSeries() {
       : 'No matching test series or resources.';
     if (data.stale) status.textContent += ' Latest refresh failed. Showing the last successful collection.';
     const isPass = item => item.kind === 'pass' || Boolean(item.key);
-    for (const [heading, items] of [['Test passes', data.items.filter(isPass)],
+    const passes = data.items.filter(isPass);
+    for (const [heading, items] of [['NEET test passes', passes.filter(item => item.exam === 'NEET')],
+      ['IIT JEE test passes', passes.filter(item => item.exam === 'IIT JEE')],
+      ['Other test passes', passes.filter(item => !['NEET','IIT JEE'].includes(item.exam))],
       ['Guides and resources', data.items.filter(item => !isPass(item))]]) {
       if (!items.length) continue;
       const section = node('section', 'test-series-group');
@@ -218,10 +221,16 @@ function testSeriesCard(item) {
   if (context.length || item.categories?.length)
     card.append(node('p', 'batch-meta', (context.length ? context : item.categories).join(' · ')));
   if (item.summary) card.append(node('p', 'test-series-summary', item.summary));
+  if (item.publishedAt && Number.isFinite(Date.parse(item.publishedAt))) {
+    const date = new Intl.DateTimeFormat('en-IN', {dateStyle:'medium', timeZone:'Asia/Kolkata'}).format(new Date(item.publishedAt));
+    card.append(node('p', 'muted small', 'Published on PW: ' + date));
+  }
   const price = item.postDiscountPrice ?? item.price;
   if (price != null) {
     const amount = node('p', 'batch-fee', displayMoney(price, 'INR'));
     if (item.price > price) amount.append(node('del', 'muted small', displayMoney(item.price, 'INR')));
+    if (item.price > price && item.discountPercent > 0)
+      amount.append(node('span', 'test-series-discount', item.discountPercent + '% off'));
     card.append(amount);
   }
   if (item.duration && item.durationType) {

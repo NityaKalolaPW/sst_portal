@@ -181,7 +181,7 @@ class CatalogSyncTests(unittest.TestCase):
         hub = public_catalog.SITE + '/neet/test-series'
         root = public_catalog.SITE + '/test-series'
         html = '<a href="/test-series/exams?tags=neet-test-series"></a><a href="/study-v2/test-series-v2"></a>'
-        root_html = '<a href="/neet/test-series"></a><a href="/study-v2/test-series"></a>'
+        root_html = '<a href="/study-v2/test-series"></a>'
         listing = [{'slug':'/test-series/exams/sample-neet', 'name':'Sample NEET Series',
                     'categoryId':'synthetic', 'createdBy':'private',
                     'config':{'meta':{'description':'Sample resource summary'}}},
@@ -199,6 +199,7 @@ class CatalogSyncTests(unittest.TestCase):
             return pages[url].encode(), {'finalUrl':url, 'observedAt':self.now.isoformat()}
         flight = {root_html:[{'testPassCardsV2':[card]}], html:[listing], 'exam-hub':hub_page}
         with patch.object(public_catalog,'get',side_effect=get), \
+             patch.object(public_catalog,'PRIMARY_TEST_SERIES_HUBS',('/neet/test-series',)), \
              patch.object(public_catalog,'flight_nodes',side_effect=flight.__getitem__):
             snapshot = public_catalog.collect_test_series()
         self.assertEqual(snapshot['items'], [{'name':'Sample NEET Series','kind':'resource',

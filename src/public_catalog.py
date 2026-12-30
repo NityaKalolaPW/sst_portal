@@ -34,6 +34,7 @@ TEST_SERIES_PATH='/test-series/exams'
 TEST_SERIES_TAG=re.compile(r'tags=([a-z0-9-]+-test-series)')
 TEST_SERIES_HUB=re.compile(r'/([a-z0-9]+(?:-[a-z0-9]+)*)/test-series')
 PRIVATE_SITE_PATH=re.compile(r'^/(?:study(?:-v2)?|practice(?:-v2)?|question-answer)(?:/|$)')
+PRIMARY_TEST_SERIES_HUBS=('/neet/test-series','/iit-jee/test-series')
 lock=threading.Lock()
 next_request=0.0
 stats=Counter()
@@ -263,6 +264,9 @@ def test_series_passes(html, source_url):
                     value = card.get(field)
                     if type(value) in (int,float,Decimal) and 0 <= value <= 10000000:
                         item[field] = float(value)
+                discount = card.get('discount')
+                if type(discount) in (int,float,Decimal) and 0 < discount <= 100:
+                    item['discountPercent'] = float(discount)
                 unit = card.get('durationType')
                 if isinstance(unit,str) and unit.lower() in ('day','week','month','year'):
                     item['durationType'] = unit.lower()
@@ -323,6 +327,14 @@ def collect_test_series():
                 summary = meta.get('description') if isinstance(meta,dict) else None
                 if isinstance(summary,str) and plain(summary):
                     item['summary'] = plain(summary)[:500]
+                published_at = entry.get('publishedAt')
+                if isinstance(published_at,str):
+                    try:
+                        published = datetime.fromisoformat(published_at.replace('Z','+00:00'))
+                        if published.tzinfo is not None:
+                            item['publishedAt'] = published.isoformat()
+                    except ValueError:
+                        pass
                 category = entry.get('category')
                 label = category.get('displayName') if isinstance(category, dict) else None
                 if not label and tag:
@@ -335,7 +347,9 @@ def collect_test_series():
     pass_url = SITE + '/test-series'
     pass_page, _ = read_index(pass_url)
     passes = test_series_passes(pass_page, pass_url)
-    hubs = set()
+    # Keep the official NEET and IIT JEE hubs in scope even when PW
+    # changes the featured links on the general Test Series page.
+    hubs = {SITE + path for path in PRIMARY_TEST_SERIES_HUBS}
     for href in re.findall(r'''href=["']([^"']+)["']''', pass_page):
         candidate = urlsplit(urljoin(pass_url,unescape(href)))
         if (candidate.scheme == 'https' and candidate.netloc == 'www.pw.live'
@@ -360,7 +374,7 @@ def collect_test_series():
     ordered = sorted(items.values(), key=lambda item: (
         item.get('exam',''), item.get('audience',''), item['name'].casefold(), item['sourceUrl']
     ))
-    return {'status':'ok', 'observedAt':observed_at, 'includesPasses':True, 'formatVersion':2, 'items':ordered}
+    return {'status':'ok', 'observedAt':observed_at, 'includesPasses':True, 'formatVersion':3, 'items':ordered}
 
 
 def collect(discovery_name='discovery.json'):

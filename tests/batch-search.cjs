@@ -69,7 +69,7 @@ const vm = require('node:vm');
   ]}));
   await new Promise(resolve=>setImmediate(resolve));
   const [passes, resources] = document.querySelector('#test-series-results').children;
-  assert.equal(passes.children[0].textContent,'Test passes');
+  assert.equal(passes.children[0].textContent,'NEET test passes');
   const pass = passes.children[1].children[0];
   assert.equal(pass.children[1].textContent,'NEET · Class 11');
   assert.equal(pass.children[2].textContent,'₹500.00');

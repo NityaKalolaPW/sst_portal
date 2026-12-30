@@ -70,6 +70,7 @@ button,a,.record,.batch-card,.issue-card{transition:background-color .18s ease,b
 .test-series-group>h2{font-size:17px;margin:0 0 12px}
 .test-series-card h3{font-size:16px;line-height:1.5;margin:0}
 .test-series-card .batch-fee del{margin-inline-start:10px;font-weight:400}
+.test-series-discount{margin-inline-start:10px;font-size:12px;color:#28744c}
 .test-series-summary{line-height:1.6}
 .test-series-card .plan-feature-list li{margin-bottom:8px}
 .test-series-card .plan-feature-list li span{display:block}
