@@ -32,6 +32,8 @@ API='https://api.penpencil.co'
 SITE='https://www.pw.live'
 TEST_SERIES_PATH='/test-series/exams'
 TEST_SERIES_TAG=re.compile(r'tags=([a-z0-9-]+-test-series)')
+TEST_SERIES_HUB=re.compile(r'/([a-z0-9]+(?:-[a-z0-9]+)*)/test-series')
+PRIVATE_SITE_PATH=re.compile(r'^/(?:study(?:-v2)?|practice(?:-v2)?|question-answer)(?:/|$)')
 lock=threading.Lock()
 next_request=0.0
 stats=Counter()
@@ -51,9 +53,11 @@ def safe_url(url):
     p=urlsplit(url)
     if p.scheme!='https' or p.username or p.password or p.port not in (None,443):
         raise ValueError('Unexpected URL protocol/credentials')
+    if PRIVATE_SITE_PATH.match(p.path):
+        raise ValueError('Private study area excluded')
     if p.hostname=='www.pw.live':
         if ((p.path == TEST_SERIES_PATH and (not p.query or TEST_SERIES_TAG.fullmatch(p.query)))
-                or (p.path == '/test-series' and not p.query)):
+                or (not p.query and (p.path == '/test-series' or TEST_SERIES_HUB.fullmatch(p.path)))):
             return url
         if not (p.path=='/robots.txt' or p.path=='/sitemap.xml' or p.path.startswith('/sitemaps/pwlive/')
                 or re.fullmatch(r'/[a-z0-9/-]+/batches(?:/[a-z0-9-]+)?/?',p.path)):
@@ -65,8 +69,6 @@ def safe_url(url):
                 or re.fullmatch(r'/v3/public/batch-service/batch-subject-schedules/batch/[0-9a-f]{24}/demo-videos',p.path)):
             raise ValueError('Unexpected public API path')
     else:raise ValueError('Unexpected host')
-    if re.match(r'^/(?:study(?:-v2)?|practice(?:-v2)?|question-answer)(?:/|$)',p.path):
-        raise ValueError('Private study area excluded')
     return url
 
 
@@ -216,8 +218,70 @@ def list_api(cid,page):
     return API+'/gcms-svc/public/batch/list?'+urlencode({'categoryId':cid,'page':page})
 
 
+def test_series_passes(html, source_url):
+    """Project public plan cards and match exam tabs by their advertised cohort."""
+    path = urlsplit(source_url).path
+    hub = TEST_SERIES_HUB.fullmatch(path)
+    exam = hub[1].replace('-', ' ').upper() if hub else None
+    passes = {}
+    for chunk in flight_nodes(html):
+        for entry in objects(chunk):
+            if hub:
+                response = entry.get('testPassCards')
+                if not isinstance(response,dict) or response.get('success') is not True:
+                    continue
+                cards = response.get('data')
+            else:
+                cards = entry.get('testPassCardsV2')
+            if not isinstance(cards,list):
+                continue
+            cohorts = {}
+            for tab in entry.get('tabsData') or []:
+                if not isinstance(tab,dict):
+                    continue
+                label, slug = tab.get('displayName'), tab.get('pageSlug')
+                if not hub or not isinstance(label,str) or not isinstance(slug,str):
+                    continue
+                if not re.fullmatch(re.escape('/' + hub[1]) + r'/[a-z0-9-]+', slug):
+                    continue
+                for cohort in tab.get('cohortIds') or []:
+                    if isinstance(cohort,dict) and isinstance(cohort.get('cohortId'),str):
+                        cohorts.setdefault(cohort['cohortId'], (plain(label), SITE + slug + '/test-series'))
+            for card in cards:
+                if not isinstance(card,dict):
+                    continue
+                key, name = card.get('planId'), card.get('name')
+                if not isinstance(key,str) or not re.fullmatch(r'[0-9a-f]{24}',key) or not isinstance(name,str) or not plain(name):
+                    continue
+                audience, url = cohorts.get(card.get('cohortId'), (None, source_url))
+                item = {'key':key, 'kind':'pass', 'name':plain(name)[:300], 'sourceUrl':url, 'categories':{'Real Test Pass'}}
+                if exam:
+                    item['exam'] = exam
+                if audience:
+                    item['audience'] = audience
+                for field in ('price','postDiscountPrice','duration'):
+                    value = card.get(field)
+                    if type(value) in (int,float,Decimal) and 0 <= value <= 10000000:
+                        item[field] = float(value)
+                unit = card.get('durationType')
+                if isinstance(unit,str) and unit.lower() in ('day','week','month','year'):
+                    item['durationType'] = unit.lower()
+                offerings = []
+                for benefit in card.get('offerings') or []:
+                    if not isinstance(benefit,dict) or not isinstance(benefit.get('text'),str):
+                        continue
+                    title = plain(benefit['text'])[:250]
+                    detail = benefit.get('subText')
+                    if title:
+                        offerings.append({'title':title, 'detail':plain(detail)[:500] if isinstance(detail,str) else ''})
+                if offerings:
+                    item['offerings'] = offerings[:20]
+                passes[key] = item
+    return passes
+
+
 def collect_test_series():
-    """Read the public exam index and its linked category filters."""
+    """Read the public exam index and linked exam test-pass pages."""
     raw, _ = get(SITE + '/robots.txt', cache_response=False)
     robots = RobotFileParser()
     robots.parse(raw.decode().splitlines())
@@ -252,7 +316,13 @@ def collect_test_series():
                         or not re.fullmatch(r'/test-series/exams/[a-z0-9-]+', path)
                         or not isinstance(name, str) or not plain(name)):
                     continue
-                item = items.setdefault(path, {'name': plain(name)[:300], 'sourceUrl': SITE + path, 'categories': set()})
+                item = items.setdefault(path, {'kind':'resource', 'name':plain(name)[:300],
+                                              'sourceUrl':SITE + path, 'categories':set()})
+                config = entry.get('config')
+                meta = config.get('meta') if isinstance(config,dict) else None
+                summary = meta.get('description') if isinstance(meta,dict) else None
+                if isinstance(summary,str) and plain(summary):
+                    item['summary'] = plain(summary)[:500]
                 category = entry.get('category')
                 label = category.get('displayName') if isinstance(category, dict) else None
                 if not label and tag:
@@ -264,36 +334,33 @@ def collect_test_series():
             raise ValueError('Test series listing did not contain any entries')
     pass_url = SITE + '/test-series'
     pass_page, _ = read_index(pass_url)
-    saw_pass_cards = False
-    for chunk in flight_nodes(pass_page):
-        for entry in objects(chunk):
-            cards = entry.get('testPassCardsV2')
-            if not isinstance(cards, list):
-                continue
-            saw_pass_cards = True
-            for card in cards:
-                if not isinstance(card, dict):
-                    continue
-                key, name = card.get('planId'), card.get('name')
-                if not isinstance(key, str) or not re.fullmatch(r'[0-9a-f]{24}', key) or not isinstance(name, str) or not plain(name):
-                    continue
-                item = {'key':key, 'name':plain(name)[:300], 'sourceUrl':pass_url, 'categories':{'Real Test Pass'}}
-                for field in ('price','postDiscountPrice','duration'):
-                    value = card.get(field)
-                    if type(value) in (int,float,Decimal) and 0 <= value <= 10000000:
-                        item[field] = float(value)
-                unit = card.get('durationType')
-                if isinstance(unit, str) and unit.lower() in ('day','week','month','year'):
-                    item['durationType'] = unit.lower()
-                items[key] = item
-    if not saw_pass_cards or not any(item.get('key') for item in items.values()):
+    passes = test_series_passes(pass_page, pass_url)
+    hubs = set()
+    for href in re.findall(r'''href=["']([^"']+)["']''', pass_page):
+        candidate = urlsplit(urljoin(pass_url,unescape(href)))
+        if (candidate.scheme == 'https' and candidate.netloc == 'www.pw.live'
+                and not candidate.query and not candidate.fragment and TEST_SERIES_HUB.fullmatch(candidate.path)
+                and not PRIVATE_SITE_PATH.match(candidate.path)):
+            hubs.add(SITE + candidate.path)
+    if len(hubs) > 20:
+        raise ValueError('Unexpected test series hub count')
+    for url in sorted(hubs):
+        html, _ = read_index(url)
+        exam_passes = test_series_passes(html, url)
+        if not exam_passes:
+            raise ValueError('Public exam test pass cards unavailable')
+        passes.update(exam_passes)
+    if not passes:
         raise ValueError('Public test pass cards unavailable')
+    items.update(passes)
     if len(items) > 1000:
         raise ValueError('Unexpected test series catalog size')
     for item in items.values():
         item['categories'] = sorted(item['categories'], key=str.casefold)
-    return {'status': 'ok', 'observedAt': observed_at, 'includesPasses':True,
-            'items': sorted(items.values(), key=lambda item: (item['name'].casefold(), item['sourceUrl']))}
+    ordered = sorted(items.values(), key=lambda item: (
+        item.get('exam',''), item.get('audience',''), item['name'].casefold(), item['sourceUrl']
+    ))
+    return {'status':'ok', 'observedAt':observed_at, 'includesPasses':True, 'formatVersion':2, 'items':ordered}
 
 
 def collect(discovery_name='discovery.json'):

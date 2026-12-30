@@ -178,25 +178,46 @@ class CatalogSyncTests(unittest.TestCase):
 
     def test_test_series_projects_public_items_without_private_links_or_source_metadata(self):
         base = public_catalog.SITE + '/test-series/exams'
+        hub = public_catalog.SITE + '/neet/test-series'
+        root = public_catalog.SITE + '/test-series'
         html = '<a href="/test-series/exams?tags=neet-test-series"></a><a href="/study-v2/test-series-v2"></a>'
+        root_html = '<a href="/neet/test-series"></a><a href="/study-v2/test-series"></a>'
         listing = [{'slug':'/test-series/exams/sample-neet', 'name':'Sample NEET Series',
-                    'categoryId':'synthetic', 'createdBy':'private'},
-                   {'slug':'/study-v2/test-series-v2', 'name':'Private', 'categoryId':'synthetic'},
-                   {'testPassCardsV2':[{'planId':'a'*24,'name':'Sample Pass','price':1999,
-                                        'postDiscountPrice':999,'duration':12,'durationType':'Month'}]}]
+                    'categoryId':'synthetic', 'createdBy':'private',
+                    'config':{'meta':{'description':'Sample resource summary'}}},
+                   {'slug':'/study-v2/test-series-v2', 'name':'Private', 'categoryId':'synthetic'}]
+        card = {'planId':'a'*24,'name':'Sample Pass','price':1999,'postDiscountPrice':999,
+                'duration':12,'durationType':'Month','cohortId':'synthetic-cohort',
+                'offerings':[{'text':'Mock tests','subText':'Sample detail','internal':'private'}]}
+        hub_page = [{'testPassCards':{'success':True,'data':[card]},'tabsData':[
+            {'displayName':'Class 11','pageSlug':'/neet/class-11','cohortIds':[{'cohortId':'synthetic-cohort'}]}
+        ]}]
         def get(url, *, cache_response):
             self.assertFalse(cache_response)
-            self.assertIn(url, (public_catalog.SITE+'/robots.txt', public_catalog.SITE+'/test-series',
-                                base, base+'?tags=neet-test-series'))
-            data = 'User-agent: *\nDisallow: /study-v2/' if url.endswith('robots.txt') else html
-            return data.encode(), {'finalUrl':url, 'observedAt':self.now.isoformat()}
+            pages = {public_catalog.SITE+'/robots.txt':'User-agent: *\nDisallow: /study-v2/',
+                     base:html, base+'?tags=neet-test-series':html, root:root_html, hub:'exam-hub'}
+            return pages[url].encode(), {'finalUrl':url, 'observedAt':self.now.isoformat()}
+        flight = {root_html:[{'testPassCardsV2':[card]}], html:[listing], 'exam-hub':hub_page}
         with patch.object(public_catalog,'get',side_effect=get), \
-             patch.object(public_catalog,'flight_nodes',return_value=[listing]):
+             patch.object(public_catalog,'flight_nodes',side_effect=flight.__getitem__):
             snapshot = public_catalog.collect_test_series()
-        self.assertEqual(snapshot['items'], [{'name':'Sample NEET Series',
-            'sourceUrl':base+'/sample-neet', 'categories':['NEET TEST SERIES']},
-            {'name':'Sample Pass','key':'a'*24,'sourceUrl':public_catalog.SITE+'/test-series',
-             'categories':['Real Test Pass'],'price':1999,'postDiscountPrice':999,'duration':12,'durationType':'month'}])
+        self.assertEqual(snapshot['items'], [{'name':'Sample NEET Series','kind':'resource',
+            'sourceUrl':base+'/sample-neet','categories':['NEET TEST SERIES'],'summary':'Sample resource summary'},
+            {'name':'Sample Pass','kind':'pass','key':'a'*24,'sourceUrl':public_catalog.SITE+'/neet/class-11/test-series',
+             'exam':'NEET','audience':'Class 11','categories':['Real Test Pass'],'price':1999,
+             'postDiscountPrice':999,'duration':12,'durationType':'month',
+             'offerings':[{'title':'Mock tests','detail':'Sample detail'}]}])
+
+    def test_test_series_source_expansion_does_not_create_new_pass_alerts(self):
+        url = 'https://www.pw.live/test-series'
+        old = {'status':'ok','includesPasses':True,'items':[
+            {'key':'one','name':'Synthetic pass','sourceUrl':url,'postDiscountPrice':200}]}
+        new = {'status':'ok','includesPasses':True,'formatVersion':2,'items':[
+            {'key':'one','name':'Synthetic pass','sourceUrl':url,'postDiscountPrice':250,'exam':'NEET'},
+            {'key':'two','name':'Another pass','sourceUrl':url,'exam':'NEET'}]}
+        alerts = test_series_changes(old,new)
+        self.assertEqual([alert['key'] for alert in alerts],['one'])
+        self.assertEqual([change['field'] for change in alerts[0]['changes']],['postDiscountPrice'])
 
     def test_daily_alerts_show_field_values_for_lecture_count_and_series_price(self):
         detail = {'detailSnapshot':{'status':'ok','data':{},'sections':{

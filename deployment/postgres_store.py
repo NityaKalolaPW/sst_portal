@@ -301,7 +301,10 @@ class PostgresStore:
         if query.strip():
             items = [item for item in items if phrase and any(
                 f' {phrase} ' in f' {catalog_search_phrase(field)} '
-                for field in [item['name'], *item['categories']]
+                for field in [item['name'], *item['categories'],
+                              ' '.join(filter(None, (item.get('exam'),item.get('audience')))),
+                              ' '.join(filter(None, (item.get('audience'),item.get('exam')))),
+                              item.get('audience') or '']
             )]
         return {'items': items, 'observedAt': snapshot['observedAt'], 'stale':row.get('latest_status') == 'unavailable'}
 

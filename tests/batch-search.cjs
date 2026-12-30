@@ -63,10 +63,19 @@ const vm = require('node:vm');
   windowEvents.hashchange();
   assert.equal(requests[4].path,'/api/test-series?q=');
   pending[4](response({observedAt:'2026-01-01T10:00:00Z', items:[
-    {name:'Sample test series', categories:['NEET'], sourceUrl:'https://www.pw.live/test-series/exams/sample'}
+    {name:'Sample test series', categories:['NEET'], sourceUrl:'https://www.pw.live/test-series/exams/sample'},
+    {kind:'pass',name:'Sample pass',exam:'NEET',audience:'Class 11',price:1000,postDiscountPrice:500,duration:12,
+      durationType:'month',offerings:[{title:'Mock tests',detail:'Sample'}],sourceUrl:'https://www.pw.live/neet/class-11/test-series'}
   ]}));
   await new Promise(resolve=>setImmediate(resolve));
-  const series = document.querySelector('#test-series-results').children[0];
+  const [passes, resources] = document.querySelector('#test-series-results').children;
+  assert.equal(passes.children[0].textContent,'Test passes');
+  const pass = passes.children[1].children[0];
+  assert.equal(pass.children[1].textContent,'NEET · Class 11');
+  assert.equal(pass.children[2].textContent,'₹500.00');
+  assert.equal(pass.children[3].textContent,'Validity: 12 months');
+  assert.equal(pass.children[4].children[1].children[0].children[0].textContent,'Mock tests');
+  const series = resources.children[1].children[0];
   assert.equal(series.children[0].textContent,'Sample test series');
   assert.equal(series.children[2].href,'https://www.pw.live/test-series/exams/sample');
   console.log('Live batch search debounce, cancellation and stale response checks passed.');

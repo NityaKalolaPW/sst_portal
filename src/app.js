@@ -192,26 +192,56 @@ async function loadTestSeries() {
     if (request !== testSeriesRequest || selectedView !== 'test-series' || !sessionUser) return;
     if (!Array.isArray(data.items)) throw new Error('Invalid response');
     status.textContent = !data.observedAt ? 'Test series will appear after the first successful collection.'
-      : data.items.length ? 'Source checked ' + observed(data.observedAt)
+      : data.items.length ? data.items.length.toLocaleString() + ' results · Source checked ' + observed(data.observedAt)
       : 'No matching test series or resources.';
     if (data.stale) status.textContent += ' Latest refresh failed. Showing the last successful collection.';
-    results.replaceChildren(...data.items.map(item => {
-      const card = node('article', 'batch-card');
-      card.append(node('h2', '', item.name));
-      if (item.categories?.length) card.append(node('p', 'batch-meta', item.categories.join(' · ')));
-      const price = item.postDiscountPrice ?? item.price;
-      if (price != null) card.append(node('p', 'batch-fee', displayMoney(price, 'INR')));
-      if (item.duration && item.durationType) {
-        const unit = item.durationType + (item.duration === 1 ? '' : 's');
-        card.append(node('p', 'batch-meta', item.duration + ' ' + unit));
-      }
-      card.append(external('View on PW', item.sourceUrl));
-      return card;
-    }));
+    const isPass = item => item.kind === 'pass' || Boolean(item.key);
+    for (const [heading, items] of [['Test passes', data.items.filter(isPass)],
+      ['Guides and resources', data.items.filter(item => !isPass(item))]]) {
+      if (!items.length) continue;
+      const section = node('section', 'test-series-group');
+      const cards = node('div', 'batch-results');
+      cards.append(...items.map(testSeriesCard));
+      section.append(node('h2', '', heading), cards);
+      results.append(section);
+    }
   } catch {
     if (request === testSeriesRequest && selectedView === 'test-series' && sessionUser)
       status.textContent = 'Test series could not be loaded. Please try again.';
   }
+}
+
+function testSeriesCard(item) {
+  const card = node('article', 'batch-card test-series-card');
+  card.append(node('h3', '', item.name));
+  const context = [item.exam, item.audience].filter(Boolean);
+  if (context.length || item.categories?.length)
+    card.append(node('p', 'batch-meta', (context.length ? context : item.categories).join(' · ')));
+  if (item.summary) card.append(node('p', 'test-series-summary', item.summary));
+  const price = item.postDiscountPrice ?? item.price;
+  if (price != null) {
+    const amount = node('p', 'batch-fee', displayMoney(price, 'INR'));
+    if (item.price > price) amount.append(node('del', 'muted small', displayMoney(item.price, 'INR')));
+    card.append(amount);
+  }
+  if (item.duration && item.durationType) {
+    const unit = item.durationType + (item.duration === 1 ? '' : 's');
+    card.append(node('p', 'batch-meta', 'Validity: ' + item.duration + ' ' + unit));
+  }
+  if (item.offerings?.length) {
+    const details = node('details', 'plan-features');
+    const list = node('ul', 'plan-feature-list');
+    for (const benefit of item.offerings) {
+      const row = node('li');
+      row.append(node('strong', '', benefit.title));
+      if (benefit.detail) row.append(node('span', '', benefit.detail));
+      list.append(row);
+    }
+    details.append(node('summary', '', 'What’s included'), list);
+    card.append(details);
+  }
+  card.append(external('View on PW', item.sourceUrl));
+  return card;
 }
 
 $('#test-series-form').addEventListener('submit', event => {

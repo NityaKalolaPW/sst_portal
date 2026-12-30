@@ -212,13 +212,15 @@ def test_series_changes(previous, current):
     if not previous or current['status'] != 'ok':
         return []
     prior = {item.get('key', item['sourceUrl']):item for item in previous['items']}
+    new_fields = previous.get('formatVersion') != current.get('formatVersion')
     alerts = []
     for item in current['items']:
         key = item.get('key', item['sourceUrl'])
         existing = prior.get(key)
-        if item.get('key') and existing is None and not previous.get('includesPasses'):
+        if item.get('key') and existing is None and (new_fields or not previous.get('includesPasses')):
             continue
-        changes = batch_changes(existing, item) if existing else []
+        candidate = {key:value for key,value in item.items() if key in existing} if new_fields and existing else item
+        changes = batch_changes(existing, candidate) if existing else []
         if existing is None or changes:
             alerts.append({'key':key, 'name':item['name'], 'sourceUrl':item['sourceUrl'],
                            'kind':'changed' if existing else 'new', 'changes':changes})
