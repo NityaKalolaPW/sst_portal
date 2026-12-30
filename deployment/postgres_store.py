@@ -306,7 +306,10 @@ class PostgresStore:
                               ' '.join(filter(None, (item.get('audience'),item.get('exam')))),
                               item.get('audience') or '']
             )]
-        return {'items': items, 'observedAt': snapshot['observedAt'], 'stale':row.get('latest_status') == 'unavailable'}
+        urls = {item.get(field) for item in items for field in ('sourceUrl','overviewUrl')} - {None}
+        details = {url:detail for url, detail in snapshot.get('pageDetails',{}).items() if url in urls}
+        return {'items':items,'pageDetails':details,'observedAt':snapshot['observedAt'],
+                'stale':row.get('latest_status') == 'unavailable'}
 
     def catalog_batch_detail(self, batch_id):
         if not isinstance(batch_id, str) or not re.fullmatch(r'[0-9a-f]{24}', batch_id):

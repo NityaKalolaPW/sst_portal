@@ -23,6 +23,7 @@ import xml.etree.ElementTree as ET
 REPO=Path(__file__).resolve().parents[1]
 ROOT=REPO/'local'/'catalog-sync'
 from src.batch_crawler import flight_nodes, objects, plain, amount
+from src.test_series_details import public_test_page_details
 
 OUT=ROOT/'full-export'
 CACHE=OUT/'cache'
@@ -33,6 +34,8 @@ SITE='https://www.pw.live'
 TEST_SERIES_PATH='/test-series/exams'
 TEST_SERIES_TAG=re.compile(r'tags=([a-z0-9-]+-test-series)')
 TEST_SERIES_HUB=re.compile(r'/([a-z0-9]+(?:-[a-z0-9]+)*)/test-series')
+TEST_SERIES_AUDIENCE=re.compile(r'/[a-z0-9-]+/(?:class-[1-9][0-9]?|dropper)/test-series')
+TEST_SERIES_RESOURCE=re.compile(r'/test-series/exams/[a-z0-9-]+')
 PRIVATE_SITE_PATH=re.compile(r'^/(?:study(?:-v2)?|practice(?:-v2)?|question-answer)(?:/|$)')
 PRIMARY_TEST_SERIES_HUBS=('/neet/test-series','/iit-jee/test-series')
 lock=threading.Lock()
@@ -58,7 +61,8 @@ def safe_url(url):
         raise ValueError('Private study area excluded')
     if p.hostname=='www.pw.live':
         if ((p.path == TEST_SERIES_PATH and (not p.query or TEST_SERIES_TAG.fullmatch(p.query)))
-                or (not p.query and (p.path == '/test-series' or TEST_SERIES_HUB.fullmatch(p.path)))):
+                or (not p.query and (p.path == '/test-series' or TEST_SERIES_HUB.fullmatch(p.path)
+                                     or TEST_SERIES_AUDIENCE.fullmatch(p.path) or TEST_SERIES_RESOURCE.fullmatch(p.path)))):
             return url
         if not (p.path=='/robots.txt' or p.path=='/sitemap.xml' or p.path.startswith('/sitemaps/pwlive/')
                 or re.fullmatch(r'/[a-z0-9/-]+/batches(?:/[a-z0-9-]+)?/?',p.path)):
@@ -243,7 +247,7 @@ def test_series_passes(html, source_url):
                 label, slug = tab.get('displayName'), tab.get('pageSlug')
                 if not hub or not isinstance(label,str) or not isinstance(slug,str):
                     continue
-                if not re.fullmatch(re.escape('/' + hub[1]) + r'/[a-z0-9-]+', slug):
+                if not slug.startswith('/' + hub[1] + '/') or not TEST_SERIES_AUDIENCE.fullmatch(slug + '/test-series'):
                     continue
                 for cohort in tab.get('cohortIds') or []:
                     if isinstance(cohort,dict) and isinstance(cohort.get('cohortId'),str):
@@ -258,6 +262,7 @@ def test_series_passes(html, source_url):
                 item = {'key':key, 'kind':'pass', 'name':plain(name)[:300], 'sourceUrl':url, 'categories':{'Real Test Pass'}}
                 if exam:
                     item['exam'] = exam
+                    item['overviewUrl'] = source_url
                 if audience:
                     item['audience'] = audience
                 for field in ('price','postDiscountPrice','duration'):
@@ -317,7 +322,7 @@ def collect_test_series():
             for entry in objects(chunk):
                 path, name = entry.get('slug'), entry.get('name')
                 if (not entry.get('categoryId') or not isinstance(path, str)
-                        or not re.fullmatch(r'/test-series/exams/[a-z0-9-]+', path)
+                        or not TEST_SERIES_RESOURCE.fullmatch(path)
                         or not isinstance(name, str) or not plain(name)):
                     continue
                 item = items.setdefault(path, {'kind':'resource', 'name':plain(name)[:300],
@@ -347,6 +352,7 @@ def collect_test_series():
     pass_url = SITE + '/test-series'
     pass_page, _ = read_index(pass_url)
     passes = test_series_passes(pass_page, pass_url)
+    fetched_pages = {pass_url:pass_page}
     # Keep the official NEET and IIT JEE hubs in scope even when PW
     # changes the featured links on the general Test Series page.
     hubs = {SITE + path for path in PRIMARY_TEST_SERIES_HUBS}
@@ -364,6 +370,7 @@ def collect_test_series():
         if not exam_passes:
             raise ValueError('Public exam test pass cards unavailable')
         passes.update(exam_passes)
+        fetched_pages[url] = html
     if not passes:
         raise ValueError('Public test pass cards unavailable')
     items.update(passes)
@@ -374,7 +381,28 @@ def collect_test_series():
     ordered = sorted(items.values(), key=lambda item: (
         item.get('exam',''), item.get('audience',''), item['name'].casefold(), item['sourceUrl']
     ))
-    return {'status':'ok', 'observedAt':observed_at, 'includesPasses':True, 'formatVersion':3, 'items':ordered}
+    detail_urls = sorted({item['sourceUrl'] for item in ordered} |
+                         {item['overviewUrl'] for item in ordered if item.get('overviewUrl')})
+
+    def collect_details(url):
+        try:
+            html = fetched_pages.get(url) or read_index(url)[0]
+            details = public_test_page_details(html)
+            return url, details if any(details.values()) else None
+        except (OSError, ValueError):
+            return url, None
+
+    # A single request per unique detail page, within a fixed nightly budget.
+    failures = detail_urls[80:]
+    page_details = {}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for url, details in pool.map(collect_details, detail_urls[:80]):
+            if details:
+                page_details[url] = details
+            else:
+                failures.append(url)
+    return {'status':'ok','observedAt':observed_at,'includesPasses':True,'formatVersion':4,'items':ordered,
+            'pageDetails':page_details,'detailFailures':sorted(failures)}
 
 
 def collect(discovery_name='discovery.json'):

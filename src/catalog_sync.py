@@ -224,6 +224,23 @@ def test_series_changes(previous, current):
         if existing is None or changes:
             alerts.append({'key':key, 'name':item['name'], 'sourceUrl':item['sourceUrl'],
                            'kind':'changed' if existing else 'new', 'changes':changes})
+    previous_pages = previous.get('pageDetails', {})
+    current_pages = current.get('pageDetails', {})
+    for url in sorted(previous_pages.keys() & current_pages.keys()):
+        old, new = previous_pages[url], current_pages[url]
+        if new.get('stale'):
+            continue
+        changes = batch_changes({k:v for k,v in old.items() if k != 'stale'}, new)
+        if changes:
+            item = next((item for item in current['items'] if item['sourceUrl'] == url), None)
+            if item and item.get('kind') == 'pass':
+                label = ' '.join(filter(None, (item.get('exam'),item.get('audience'),'Test Pass details')))
+            elif item:
+                label = item['name']
+            else:
+                owner = next((item for item in current['items'] if item.get('overviewUrl') == url),{})
+                label = f"{owner.get('exam') or 'PW'} Test Series overview"
+            alerts.append({'key':url+'#details','name':label,'sourceUrl':url,'kind':'changed','changes':changes})
     return alerts
 
 
@@ -268,6 +285,11 @@ class CatalogStore:
                 WHERE id<>%s AND summary->'testSeriesSnapshot'->>'status'='ok'
                 ORDER BY started_at DESC LIMIT 1""", (run_id,)).fetchone()
             previous = row[0] if row else None
+            if previous and snapshot['status'] == 'ok' and snapshot.get('detailFailures'):
+                prior_pages = previous.get('pageDetails', {})
+                recovered = {url:{**prior_pages[url], 'stale':True}
+                             for url in snapshot['detailFailures'] if url in prior_pages}
+                snapshot = {**snapshot,'pageDetails':{**recovered,**snapshot.get('pageDetails', {})}}
             snapshot = {**snapshot, 'alerts':test_series_changes(previous, snapshot),
                         'baselineAt':previous['observedAt'] if previous else None}
             self.db.execute("""UPDATE sst_connect.catalog_sync_runs

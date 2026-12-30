@@ -62,7 +62,13 @@ const vm = require('node:vm');
   context.location.hash = '#test-series';
   windowEvents.hashchange();
   assert.equal(requests[4].path,'/api/test-series?q=');
-  pending[4](response({observedAt:'2026-01-01T10:00:00Z', items:[
+  pending[4](response({observedAt:'2026-01-01T10:00:00Z', pageDetails:{
+    'https://www.pw.live/test-series/exams/sample':{
+      sections:[{title:'Test format',points:['Online CBT']}],
+      tables:[{title:'Pass comparison',headers:['Feature','Pro'],rows:[['Mock tests','Included']]}],
+      faqs:[{question:'Validity?',answer:'12 months'}]
+    }
+  }, items:[
     {name:'Sample test series', categories:['NEET'], sourceUrl:'https://www.pw.live/test-series/exams/sample'},
     {kind:'pass',name:'Sample pass',exam:'NEET',audience:'Class 11',price:1000,postDiscountPrice:500,duration:12,
       durationType:'month',offerings:[{title:'Mock tests',detail:'Sample'}],sourceUrl:'https://www.pw.live/neet/class-11/test-series'}
@@ -77,6 +83,11 @@ const vm = require('node:vm');
   assert.equal(pass.children[4].children[1].children[0].children[0].textContent,'Mock tests');
   const series = resources.children[1].children[0];
   assert.equal(series.children[0].textContent,'Sample test series');
-  assert.equal(series.children[2].href,'https://www.pw.live/test-series/exams/sample');
+  assert.equal(series.children.at(-1).href,'https://www.pw.live/test-series/exams/sample');
+  const sourceDetails = series.children[2];
+  sourceDetails.open=true;
+  sourceDetails.listeners.toggle();
+  assert.equal(sourceDetails.children[1].children[2].children[0].children[0].textContent,'Pass comparison');
+  assert.equal(sourceDetails.children[1].children[4].children[1].textContent,'12 months');
   console.log('Live batch search debounce, cancellation and stale response checks passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

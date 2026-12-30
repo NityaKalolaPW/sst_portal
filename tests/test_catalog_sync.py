@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from src.catalog_sync import load_snapshot, check_baseline, payload_hash, validate_connection_target, expected_obsolete_listing, preserve_failed_plan, preserve_failed_snapshot, batch_changes, test_series_changes
 from src import public_catalog
+from src.test_series_details import public_test_page_details
 
 
 class CatalogSyncTests(unittest.TestCase):
@@ -179,6 +180,7 @@ class CatalogSyncTests(unittest.TestCase):
     def test_test_series_projects_public_items_without_private_links_or_source_metadata(self):
         base = public_catalog.SITE + '/test-series/exams'
         hub = public_catalog.SITE + '/neet/test-series'
+        class_url = public_catalog.SITE + '/neet/class-11/test-series'
         root = public_catalog.SITE + '/test-series'
         html = '<a href="/test-series/exams?tags=neet-test-series"></a><a href="/study-v2/test-series-v2"></a>'
         root_html = '<a href="/study-v2/test-series"></a>'
@@ -192,22 +194,46 @@ class CatalogSyncTests(unittest.TestCase):
         hub_page = [{'testPassCards':{'success':True,'data':[card]},'tabsData':[
             {'displayName':'Class 11','pageSlug':'/neet/class-11','cohortIds':[{'cohortId':'synthetic-cohort'}]}
         ]}]
+        detail_html = '<div class="break-words html-content"><h2>Test Format</h2><p>Online mock tests.</p></div>'
         def get(url, *, cache_response):
             self.assertFalse(cache_response)
             pages = {public_catalog.SITE+'/robots.txt':'User-agent: *\nDisallow: /study-v2/',
-                     base:html, base+'?tags=neet-test-series':html, root:root_html, hub:'exam-hub'}
+                     base:html, base+'?tags=neet-test-series':html, root:root_html, hub:'exam-hub',
+                     base+'/sample-neet':detail_html, class_url:detail_html}
             return pages[url].encode(), {'finalUrl':url, 'observedAt':self.now.isoformat()}
-        flight = {root_html:[{'testPassCardsV2':[card]}], html:[listing], 'exam-hub':hub_page}
+        flight = {root_html:[{'testPassCardsV2':[card]}], html:[listing], 'exam-hub':hub_page, detail_html:[]}
         with patch.object(public_catalog,'get',side_effect=get), \
              patch.object(public_catalog,'PRIMARY_TEST_SERIES_HUBS',('/neet/test-series',)), \
-             patch.object(public_catalog,'flight_nodes',side_effect=flight.__getitem__):
+             patch.object(public_catalog,'flight_nodes',side_effect=flight.__getitem__), \
+             patch('src.test_series_details.flight_nodes',side_effect=flight.__getitem__):
             snapshot = public_catalog.collect_test_series()
         self.assertEqual(snapshot['items'], [{'name':'Sample NEET Series','kind':'resource',
             'sourceUrl':base+'/sample-neet','categories':['NEET TEST SERIES'],'summary':'Sample resource summary'},
-            {'name':'Sample Pass','kind':'pass','key':'a'*24,'sourceUrl':public_catalog.SITE+'/neet/class-11/test-series',
+            {'name':'Sample Pass','kind':'pass','key':'a'*24,'sourceUrl':class_url,'overviewUrl':hub,
              'exam':'NEET','audience':'Class 11','categories':['Real Test Pass'],'price':1999,
              'postDiscountPrice':999,'duration':12,'durationType':'month',
              'offerings':[{'title':'Mock tests','detail':'Sample detail'}]}])
+        self.assertEqual(set(snapshot['pageDetails']), {base+'/sample-neet',class_url})
+        self.assertEqual(snapshot['detailFailures'],[hub])
+
+    def test_test_series_page_extracts_comparison_faqs_and_filters_practice_content(self):
+        html = '''<div class="break-words html-content">
+          <h2>Pass comparison</h2>
+          <table><tr><th>Feature</th><th>Standard</th><th>Pro</th></tr>
+            <tr><td>Offline tests</td><td>Included</td><td>Included</td></tr>
+            <tr><td>Price</td><td>₹___</td><td>₹___</td></tr></table>
+          <h2>Questions with answers</h2><p>Example answer key text</p>
+          <h2>Pro Rankers Kit</h2><ul><li>Formula sheet</li><li>Practice booklet</li></ul>
+          <h2>Test format</h2><p>Offline CBT</p>
+        </div><footer><p>Unrelated text</p></footer>'''
+        faq = {'@type':'FAQPage','mainEntity':[{'name':'Where are tests held?',
+                'acceptedAnswer':{'text':'At the listed centres.'}}]}
+        with patch('src.test_series_details.flight_nodes',return_value=[faq]):
+            data = public_test_page_details(html)
+        self.assertEqual(data['tables'][0]['rows'],[['Offline tests','Included','Included']])
+        self.assertEqual(data['faqs'][0]['answer'],'At the listed centres.')
+        self.assertEqual([section['title'] for section in data['sections']], ['Pro Rankers Kit','Test format'])
+        self.assertNotIn('Example answer key',json.dumps(data))
 
     def test_test_series_source_expansion_does_not_create_new_pass_alerts(self):
         url = 'https://www.pw.live/test-series'

@@ -21,6 +21,7 @@ def write_health_summary(result):
     labels = {
         'status':'Batch sync', 'errorCode':'Failure reason', 'testSeriesStatus':'Test series',
         'testSeriesEntries':'Test series entries', 'activeBatches':'Active batches',
+        'testSeriesDetailPages':'Test series detail pages','testSeriesDetailFailures':'Test series details unavailable',
         'recoveredGroups':'Listing groups recovered', 'duplicateListingRows':'Confirmed duplicate listings merged',
         'planSnapshotsUnavailable':'Plan refreshes unavailable',
         'detailSnapshotsUnavailable':'Batch detail refreshes unavailable',
@@ -72,7 +73,9 @@ def main():
             print(f'::warning::TEST_SERIES unavailable error_type={type(error).__name__}', flush=True)
         else:
             print(f'TEST_SERIES entries={len(test_series["items"])}', flush=True)
-        test_status = {'testSeriesStatus':test_series['status'], 'testSeriesEntries':len(test_series.get('items', []))}
+        test_status = {'testSeriesStatus':test_series['status'], 'testSeriesEntries':len(test_series.get('items', [])),
+                       'testSeriesDetailPages':len(test_series.get('pageDetails', {})),
+                       'testSeriesDetailFailures':len(test_series.get('detailFailures', []))}
         if store:
             stage = 'test_series_publication'
             store.publish_test_series(run_id, test_series)

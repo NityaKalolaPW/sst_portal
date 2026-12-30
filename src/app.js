@@ -197,6 +197,7 @@ async function loadTestSeries() {
     if (data.stale) status.textContent += ' Latest refresh failed. Showing the last successful collection.';
     const isPass = item => item.kind === 'pass' || Boolean(item.key);
     const passes = data.items.filter(isPass);
+    const detailsByUrl = data.pageDetails || {};
     for (const [heading, items] of [['NEET test passes', passes.filter(item => item.exam === 'NEET')],
       ['IIT JEE test passes', passes.filter(item => item.exam === 'IIT JEE')],
       ['Other test passes', passes.filter(item => !['NEET','IIT JEE'].includes(item.exam))],
@@ -204,8 +205,12 @@ async function loadTestSeries() {
       if (!items.length) continue;
       const section = node('section', 'test-series-group');
       const cards = node('div', 'batch-results');
-      cards.append(...items.map(testSeriesCard));
-      section.append(node('h2', '', heading), cards);
+      section.append(node('h2', '', heading));
+      for (const url of new Set(items.map(item => item.overviewUrl).filter(Boolean))) {
+        if (detailsByUrl[url]) section.append(testSeriesDetailsPanel(detailsByUrl[url], 'Exam overview, comparisons and FAQs', url));
+      }
+      cards.append(...items.map(item => testSeriesCard(item, detailsByUrl[item.sourceUrl])));
+      section.append(cards);
       results.append(section);
     }
   } catch {
@@ -214,7 +219,60 @@ async function loadTestSeries() {
   }
 }
 
-function testSeriesCard(item) {
+function testSeriesDetailsPanel(info, label, sourceUrl) {
+  const panel = node('details', 'test-series-details');
+  panel.append(node('summary', '', label));
+  panel.addEventListener('toggle', () => {
+    if (!panel.open || panel.children.length > 1) return;
+    const body = node('div', 'test-series-detail-body');
+    if (info.stale) body.append(node('p', 'batch-warning', 'Showing details from the last successful refresh.'));
+    for (const section of info.sections || []) {
+      body.append(node('h4', '', section.title));
+      if (section.points.length === 1) body.append(node('p', '', section.points[0]));
+      else {
+        const list = node('ul');
+        for (const point of section.points) list.append(node('li', '', point));
+        body.append(list);
+      }
+    }
+    for (const comparison of info.tables || []) {
+      const wrapper = node('div', 'test-series-table-wrap');
+      wrapper.tabIndex = 0;
+      wrapper.setAttribute('aria-label', comparison.title);
+      const table = node('table');
+      const head = node('thead');
+      const header = node('tr');
+      for (const value of comparison.headers) {
+        const cell = node('th', '', value);
+        cell.scope = 'col';
+        header.append(cell);
+      }
+      head.append(header);
+      const rows = node('tbody');
+      for (const row of comparison.rows) {
+        const tr = node('tr');
+        for (const cell of row) tr.append(node('td', '', cell));
+        rows.append(tr);
+      }
+      table.append(node('caption', '', comparison.title), head, rows);
+      wrapper.append(table);
+      body.append(wrapper);
+    }
+    if (info.faqs?.length) {
+      body.append(node('h4', '', 'FAQs'));
+      for (const faq of info.faqs) {
+        const answer = node('details', 'test-series-faq');
+        answer.append(node('summary', '', faq.question), node('p', '', faq.answer));
+        body.append(answer);
+      }
+    }
+    body.append(external('Read the full PW page', sourceUrl));
+    panel.append(body);
+  });
+  return panel;
+}
+
+function testSeriesCard(item, sourceDetails) {
   const card = node('article', 'batch-card test-series-card');
   card.append(node('h3', '', item.name));
   const context = [item.exam, item.audience].filter(Boolean);
@@ -249,6 +307,8 @@ function testSeriesCard(item) {
     details.append(node('summary', '', 'What’s included'), list);
     card.append(details);
   }
+  if (sourceDetails && item.overviewUrl !== item.sourceUrl)
+    card.append(testSeriesDetailsPanel(sourceDetails, item.kind === 'pass' ? 'Class details and FAQs' : 'Series details and FAQs', item.sourceUrl));
   card.append(external('View on PW', item.sourceUrl));
   return card;
 }

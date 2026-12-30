@@ -74,3 +74,13 @@ button,a,.record,.batch-card,.issue-card{transition:background-color .18s ease,b
 .test-series-summary{line-height:1.6}
 .test-series-card .plan-feature-list li{margin-bottom:8px}
 .test-series-card .plan-feature-list li span{display:block}
+.test-series-details{margin:10px 0 14px;background:#f7faff;border:1px solid var(--line);border-radius:8px}
+.test-series-details>summary{padding:10px 12px;cursor:pointer;font-weight:650;color:#244b9a}
+.test-series-detail-body{padding:0 12px 12px;color:#40546d;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.test-series-detail-body h4{margin:12px 0 4px;color:#253c64}
+.test-series-detail-body ul{padding-inline-start:20px}
+.test-series-table-wrap{max-width:100%;overflow-x:auto;margin:12px 0}
+.test-series-table-wrap table{width:100%;border-collapse:collapse;background:white}
+.test-series-table-wrap caption{text-align:start;font-weight:650;padding:6px}
+.test-series-table-wrap th,.test-series-table-wrap td{text-align:start;padding:6px 8px;border:1px solid var(--line);vertical-align:top}
+.test-series-faq{margin:6px 0}.test-series-faq summary{cursor:pointer}
