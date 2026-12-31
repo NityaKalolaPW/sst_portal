@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 from src import public_catalog
+from src.catalog_schedule import scheduled_refresh
 from src.catalog_sync import CatalogStore, configured_org, configured_project, connect, load_snapshot
 
 
@@ -45,7 +46,10 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--write-db', action='store_true')
     mode.add_argument('--validate-only', type=Path, metavar='EXISTING_SNAPSHOT')
+    parser.add_argument('--scheduled', action='store_true', help='Skip a completed daily refresh and enforce the scheduled start window')
     args = parser.parse_args()
+    if args.scheduled and not args.write_db:
+        parser.error('--scheduled requires --write-db')
     if args.validate_only:
         _, summary = load_snapshot(args.validate_only)
         print(json.dumps({'status': 'validated', **summary}))
@@ -65,6 +69,16 @@ def main():
             if not dsn:
                 raise RuntimeError('secret_missing')
             db = connect(dsn); store = CatalogStore(db)
+            if args.scheduled:
+                decision = scheduled_refresh(store, datetime.now(timezone.utc))
+                if decision == 'already_fresh':
+                    print('::notice::Batch and Test Series refresh already completed today (IST).')
+                    write_health_summary({'status':'already_fresh', 'testSeriesStatus':'ok'})
+                    return 0
+                if decision == 'outside_window':
+                    print('::error::Scheduled start missed 02:15–07:00 IST and no complete refresh exists today.')
+                    write_health_summary({'status':'failed', 'errorCode':'scheduled_window_missed'})
+                    return 1
             store.start(run_id); started = True
         stage = 'public_catalog_discovery'
         public_catalog.configure(folder)
@@ -107,11 +121,17 @@ def main():
         summary['freeContentSnapshotsUnavailable'] = len(free_results) - summary['freeContentSnapshotsAvailable']
         if store:
             stage = 'database_publication'
-            summary = store.publish(run_id, batches, summary)
+            summary = store.publish(run_id, batches, {**summary, **test_status})
+        partial = args.scheduled and test_series['status'] != 'ok'
         result = {'runId': run_id, 'status': 'success' if store else 'dry_run', **summary, **test_status}
+        if partial:
+            result.update(status='partial', errorCode='test_series_unavailable')
         (folder / 'sync-result.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
         print(json.dumps(result))
         write_health_summary(result)
+        if partial:
+            print('::error::Batches published, but Test Series refresh failed. The next scheduled slot can retry.')
+            return 1
         return 0
     except Exception as error:
         # Exception messages/DSNs/source bodies must never reach CI logs.
