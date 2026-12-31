@@ -39,22 +39,15 @@ class DeploymentApiTests(unittest.TestCase):
         return response['status'],response['headers'],json.loads(data)
 
     def login(self,name,role):
-        invite=self.store.invite(name,role)
-        status,headers,result=self.request('/api/access',{'token':invite,'role':'admin'})
-        self.assertEqual(status,200)
-        self.assertEqual(result['user']['role'],role)
-        self.assertIn('HttpOnly',headers['Set-Cookie'])
-        self.assertIn('Secure',headers['Set-Cookie'])
-        self.assertIn('SameSite=None',headers['Set-Cookie'])
-        self.assertTrue(headers['Set-Cookie'].startswith('__Host-sst_session='))
-        return headers['Set-Cookie'].split(';')[0]
+        session = self.store.redeem(self.store.invite(name,role))
+        return '__Host-sst_session=' + session
 
     def test_proxy_boundary_origin_and_protected_directory(self):
         self.assertEqual(self.request('/healthz',overrides={'HTTP_X_SST_PROXY_SECRET':''})[0],200)
         self.assertEqual(self.request('/api/directory',overrides={'HTTP_X_SST_PROXY_SECRET':''})[0],403)
         self.assertEqual(self.request('/api/directory')[0],401)
-        self.assertEqual(self.request('/api/access',{'token':'synthetic'},overrides={'HTTP_ORIGIN':'https://untrusted.example'})[0],403)
-        self.assertEqual(self.request('/api/access',{'token':'synthetic'},overrides={'HTTP_X_SST_REQUEST':''})[0],403)
+        self.assertEqual(self.request('/api/logout',{},overrides={'HTTP_ORIGIN':'https://untrusted.example'})[0],403)
+        self.assertEqual(self.request('/api/logout',{},overrides={'HTTP_X_SST_REQUEST':''})[0],403)
         agent=self.login('Synthetic agent','agent')
         self.assertEqual(self.request('/api/directory',cookie=agent)[0],200)
 
@@ -97,31 +90,48 @@ class DeploymentApiTests(unittest.TestCase):
         self.assertEqual(self.request('/api/logout',{},one)[0],200)
         self.assertEqual(self.request('/api/issues',cookie=one)[0],401)
 
-    def test_admin_agent_provisioning_and_no_role_escalation(self):
+    def test_hosted_invite_routes_are_removed_and_admin_reads_require_admin(self):
         admin=self.login('Synthetic admin','admin')
         agent=self.login('Synthetic agent','agent')
         self.assertEqual(self.request('/api/users',cookie=agent)[0],403)
-        self.assertEqual(self.request('/api/users/access',{'name':'Denied','role':'admin'},agent)[0],403)
-        result=self.request('/api/users/access',{'name':'Synthetic invited','role':'admin'},admin)
-        self.assertEqual(result[0],201)
-        self.assertTrue(result[2]['accessUrl'].startswith(self.origin+'/#access='))
-        token=result[2]['accessUrl'].split('#access=')[1]
-        self.assertEqual(self.request('/api/access',{'token':token})[2]['user']['role'],'agent')
-        users=self.request('/api/users',cookie=admin)[2]['users']
-        owner=next(user for user in users if user['role']=='admin')
-        self.assertEqual(self.request('/api/users/access',{'userId':owner['id']},admin)[0],400)
+        self.assertEqual(self.request('/api/users/access',{'name':'Denied'},admin)[0],404)
+        self.assertEqual(self.request('/api/access',{'token':'synthetic'})[0],404)
+        owner=self.request('/api/users',cookie=admin)[2]['users'][0]
         self.assertEqual(self.request('/api/users/status',{'userId':owner['id'],'active':False},agent)[0],403)
 
+    def test_directory_allowlist_removes_nested_unpublished_fields(self):
+        agent=self.login('Synthetic agent','agent')
+        value={'forms':[{'kind':'form','status':'source_consistent','name':'Published form',
+            'purpose':'Synthetic purpose','secret':'hidden','source':{'tab':'Public','secret':'hidden'},
+            'tracker':{'title':'Tracker','unpublished':'hidden'}}],
+            'escalations':[{'status':'source_consistent','contacts':[{'role':'L1','value':{
+                'text':'Synthetic name','emails':['synthetic@example.test',{'secret':'hidden'}],'student':'hidden'}}]}],
+            'student':'hidden'}
+        with patch.object(self.store,'directory',return_value=value):
+            status,_,body=self.request('/api/directory',cookie=agent)
+        self.assertEqual(status,200)
+        self.assertEqual(body['forms'][0]['tracker'],{'title':'Tracker'})
+        self.assertEqual(body['escalations'][0]['contacts'][0]['value']['emails'],['synthetic@example.test'])
+        self.assertNotIn('hidden',json.dumps(body))
+
     def test_body_limits_configuration_and_private_error_messages(self):
-        self.assertEqual(self.request('/api/access',{},overrides={'CONTENT_LENGTH':'70000'})[0],413)
-        self.assertEqual(self.request('/api/access',{},overrides={'CONTENT_TYPE':'text/plain'})[0],415)
-        self.assertEqual(self.request('/api/access',{},overrides={'wsgi.input':BytesIO(b'invalid')})[0],400)
+        self.assertEqual(self.request('/api/logout',{},overrides={'CONTENT_LENGTH':'70000'})[0],413)
+        self.assertEqual(self.request('/api/logout',{},overrides={'CONTENT_TYPE':'text/plain'})[0],415)
+        self.assertEqual(self.request('/api/logout',{},overrides={'wsgi.input':BytesIO(b'invalid')})[0],400)
         self.assertEqual(self.request('/api/session',overrides={'REQUEST_METHOD':'DELETE'})[0],405)
         admin=self.login('Synthetic admin','admin')
-        with patch.object(self.store,'directory',side_effect=RuntimeError('synthetic-private-db-credential')):
-            response=self.request('/api/directory',cookie=admin)
+        with patch.object(self.store,'directory',side_effect=RuntimeError('synthetic-private-db-credential')), \
+             self.assertLogs('deployment.backend',level='WARNING') as logs:
+            response=self.request('/api/directory?student=hidden-query',cookie=admin)
             self.assertEqual(response[0],503)
             self.assertNotIn('synthetic-private-db-credential',str(response))
+        event=json.loads(logs.records[0].getMessage())
+        self.assertEqual(event['route'],'/api/directory')
+        self.assertEqual(event['exception'],'RuntimeError')
+        self.assertEqual(event['requestId'],response[1]['X-Request-Id'])
+        self.assertNotIn('hidden-query',str(event))
+        self.assertNotIn('synthetic-private-db-credential',str(event))
+        self.assertNotIn(admin,str(event))
         with self.assertRaises(ValueError):
             Api(self.store,'http://insecure.example',self.secret)
         with self.assertRaises(ValueError):

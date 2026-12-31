@@ -6,6 +6,9 @@ from src.announcements import AccessError
 
 DOMAIN = 'pw.live'
 
+class GoogleDomainDenied(AccessError):
+    pass
+
 
 def verify_google_token(credential, client_id):
     from google.auth.transport.requests import Request
@@ -51,9 +54,9 @@ class GoogleLogin:
                 or claims.get('aud') != self.client_id
                 or claims.get('email_verified') is not True
                 or not self.pw_email(email)
-                or (hosted_domain is not None and
-                    (not isinstance(hosted_domain, str) or hosted_domain.strip().lower() != DOMAIN))):
-            raise AccessError('Only @pw.live Google accounts are allowed to sign in.')
+                or not isinstance(hosted_domain, str)
+                or hosted_domain.strip().lower() != DOMAIN):
+            raise GoogleDomainDenied('Only @pw.live Google accounts are allowed to sign in.')
         subject, nonce = claims.get('sub'), claims.get('nonce')
         if (not isinstance(subject, str) or not 1 <= len(subject) <= 255
                 or not isinstance(nonce, str) or not 20 <= len(nonce) <= 200):

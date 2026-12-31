@@ -20,11 +20,16 @@ class CatalogSyncTests(unittest.TestCase):
         self.path = Path(self.temp.name)
         self.now = datetime.now(timezone.utc)
         self.bid = 'a' * 24
+        self.org = 'c' * 24
+        self.project = 'p' * 20
+        env = patch.dict('os.environ',{'SST_PW_ORG_ID':self.org,'SST_SUPABASE_PROJECT_REF':self.project})
+        env.start()
+        self.addCleanup(env.stop)
         self.data = {
             'discovery.json': {'categories': {'b'*24: ['/synthetic/batches']}, 'errors': [], 'sitemapErrors': [], 'unvisitedListingPaths': []},
             'collection-audit.json': {'errors': [], 'conflicts': []},
             'groups.json': {'b'*24: {'expected': 1, 'limit': 6, 'pages': {'1': {'rows': 1, 'validIds': 1, 'ids': [self.bid]}}}},
-            'listing-batches.json': {self.bid: {'batch': {'_id': self.bid, 'name': 'Synthetic batch', 'status': 'Active', 'organizationId': '5eb393ee95fab7468a79d189'},
+            'listing-batches.json': {self.bid: {'batch': {'_id': self.bid, 'name': 'Synthetic batch', 'status': 'Active', 'organizationId': self.org},
                 'observedAt': self.now.isoformat(), 'sourceUrl': 'https://api.penpencil.co/gcms-svc/public/batch/list', 'groups': ['b'*24]}}
         }
 
@@ -56,7 +61,7 @@ class CatalogSyncTests(unittest.TestCase):
                 count, bid = 2, ids[0]  # An upstream reorder delivered the same row twice.
             else:
                 count, bid = 3, ids[page-1]
-            batch = {'_id':bid, 'name':bid, 'status':'Active', 'organizationId':public_catalog.ORG}
+            batch = {'_id':bid, 'name':bid, 'status':'Active', 'organizationId':self.org}
             return [{'id':gid, 'paginate':{'limit':1,'totalCount':count}, 'batches':[{'batchId':batch}]}], {
                 'url':url,'observedAt':self.now.isoformat()}
         with patch.object(public_catalog,'OUT',self.path), patch.object(public_catalog,'errors',[]), \
@@ -74,7 +79,7 @@ class CatalogSyncTests(unittest.TestCase):
             with self.subTest(second_priority=second_priority):
                 def response(url, cache_response=True):
                     page = int(parse_qs(urlsplit(url).query)['page'][0])
-                    batch = {'_id':self.bid,'name':'Synthetic batch','status':'Active','organizationId':public_catalog.ORG}
+                    batch = {'_id':self.bid,'name':'Synthetic batch','status':'Active','organizationId':self.org}
                     return [{'id':gid,'paginate':{'limit':1,'totalCount':2},'batches':[
                         {'batchId':batch,'priority':10 if page == 1 else second_priority}
                     ]}], {'url':url,'observedAt':self.now.isoformat()}
@@ -380,7 +385,7 @@ class CatalogSyncTests(unittest.TestCase):
         record['observedAt'] = self.now.isoformat()
         record['batch']['organizationId'] = 'other'
         with self.assertRaises(ValueError): self.load()
-        record['batch'].update(organizationId='5eb393ee95fab7468a79d189', status='Inactive')
+        record['batch'].update(organizationId=self.org, status='Inactive')
         with self.assertRaises(ValueError): self.load()
 
     def test_baseline_blocks_mass_coverage_drop(self):
@@ -398,9 +403,29 @@ class CatalogSyncTests(unittest.TestCase):
         self.assertNotEqual(payload_hash(a), payload_hash(b))
 
     def test_rejects_admin_or_unrelated_connection_before_connecting(self):
-        for user,host in [('postgres','db.hrzdnklcqcbygsvugowk.supabase.co'),('sst_connect_runtime','unrelated.invalid'),('sst_connect_runtime.otherproject','aws-0.example.pooler.supabase.com')]:
+        for user,host in [('postgres',f'db.{self.project}.supabase.co'),('sst_connect_runtime','unrelated.invalid'),('sst_connect_runtime.otherproject','aws-0.example.pooler.supabase.com')]:
             with self.assertRaises(ValueError): validate_connection_target(user,host)
-        validate_connection_target('sst_connect_runtime.hrzdnklcqcbygsvugowk','aws-0.example.pooler.supabase.com')
+        validate_connection_target(f'sst_connect_runtime.{self.project}','aws-0.example.pooler.supabase.com')
+
+    def test_crawler_rejects_missing_environment_and_accepts_public_apex(self):
+        with patch.dict('os.environ',{},clear=True):
+            with self.assertRaisesRegex(ValueError,'SST_PW_ORG_ID'):
+                self.load()
+            with self.assertRaisesRegex(ValueError,'SST_SUPABASE_PROJECT_REF'):
+                validate_connection_target('sst_connect_runtime','db.example.supabase.co')
+        url = 'https://pw.live/neet/batches'
+        self.assertEqual(public_catalog.safe_url(url),url)
+        self.assertEqual(public_catalog.normalize_site_url(url),'https://www.pw.live/neet/batches')
+
+    def test_reordered_schedule_and_demo_records_do_not_flag_changes(self):
+        old = {'detailSnapshot':{'status':'ok','data':{},'sections':{'subjects':[
+            {'name':'Physics','teachers':[],'schedules':[{'day':'Monday'},{'day':'Tuesday'}]}]}},
+            'freeContentSnapshot':{'status':'ok','items':[{'title':'A'},{'title':'B'}]}}
+        new = copy.deepcopy(old)
+        new['detailSnapshot']['sections']['subjects'][0]['schedules'].reverse()
+        new['freeContentSnapshot']['items'].reverse()
+        self.assertEqual(batch_changes(old,new),[])
+        self.assertEqual(payload_hash(old),payload_hash(new))
 
     def test_private_and_external_urls_are_rejected(self):
         for url in ('https://example.com/x', 'https://www.pw.live/study/batches/private', 'http://www.pw.live/neet/batches'):

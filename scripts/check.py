@@ -8,6 +8,11 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+for folder in ('src','deployment','docs','scripts','tests','.github/workflows'):
+    for path in (ROOT/folder).rglob('*'):
+        if path.is_file() and path.suffix in {'.py','.js','.mjs','.cjs','.html','.md','.css','.json','.sql','.in','.yml','.yaml','.txt'}:
+            path.read_text(encoding='utf-8')
+print('UTF-8 source and documentation: passed')
 for path in [ROOT / 'server.py', *ROOT.glob('src/*.py'), *ROOT.glob('scripts/*.py'), *ROOT.glob('tests/*.py'), *ROOT.glob('deployment/*.py')]:
     compile(path.read_text(encoding='utf-8'), str(path), 'exec')
 print('Python compilation: passed')
@@ -31,6 +36,7 @@ for path in ROOT.glob('src/*.js'):
 assert not selectors - set(markup.ids), f'Missing HTML elements: {selectors - set(markup.ids)}'
 app_source = (ROOT / 'src/app.js').read_text(encoding='utf-8')
 assert 'if (sessionUser) await loadDirectory();' in app_source, 'Directory startup must wait for an authenticated session'
+assert not any(marker in app_source for marker in ('\ufffd','Â·','â†—','} ? Ends','record ?',"} ? \u0024{","join(' ? ')")), 'Broken batch separators'
 print('HTML IDs and JavaScript selector wiring: passed')
 node = shutil.which('node')
 if not node:

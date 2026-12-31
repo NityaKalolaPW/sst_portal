@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {batchDescriptionSections, displayMoney, displayDate, sourceText, planName, planFeatures, textNotes, metadataParts, conflictingPrice} from '../src/batch-display.mjs';
+import {batchDescriptionSections, displayMoney, displayDate, sourceText, planName, planFeatures, textNotes, metadataParts, conflictingPrice, testingFlag} from '../src/batch-display.mjs';
 
 assert.deepEqual(batchDescriptionSections([['Course Duration: Nov to Feb', 'Exam guidance', '01. Live practice', '02. Study kit']], []),
   {about:['Course Duration: Nov to Feb','Exam guidance'],notes:['Live practice','Study kit']});
@@ -7,7 +7,10 @@ assert.deepEqual(batchDescriptionSections(undefined, ['Course Duration: Nov to F
   {about:['Course Duration: Nov to Feb','Validity: June','Subjects: Physics'],notes:['Live practice']});
 
 assert.equal(displayMoney(999.1999999999998, 'INR'), '₹999.20');
-assert.equal(displayMoney(999.1999999999998, null), '₹999.20');
+for (const currency of [null,'',' ',undefined]) assert.equal(displayMoney(999.1999999999998, currency), '999.20 (Currency unspecified)');
+assert.equal(testingFlag(true),'Testing batch');
+assert.equal(testingFlag(false),'');
+for (const flag of [null,'',undefined,'false']) assert.equal(testingFlag(flag),'Testing flag: unknown');
 assert.equal(displayMoney(12.5, 'USD'), 'USD 12.50');
 assert.equal(conflictingPrice(0,1499),false);
 assert.equal(conflictingPrice('0',1499),false);

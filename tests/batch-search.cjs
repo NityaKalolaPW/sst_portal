@@ -5,11 +5,13 @@ const vm = require('node:vm');
 (async () => {
   const elements = new Map(), timers = new Map(), requests = [], pending = [], windowEvents = {};
   let timerId = 0;
+  const documentEvents = {};
+  let focused;
   const el = tag => ({tag,value:'', hidden:false, textContent:'', children:[], dataset:{}, classList:{add(){},remove(){}},
     listeners:{}, addEventListener(name,fn){this.listeners[name]=fn;}, setAttribute(){}, removeAttribute(){},
-    replaceChildren(...children){this.children=children;}, append(...children){this.children.push(...children);}, add(){}, close(){}});
+    replaceChildren(...children){this.children=children;}, append(...children){this.children.push(...children);}, add(){}, close(){}, focus(){focused=this;}});
   const document = {querySelector(s){if (!elements.has(s)) elements.set(s,el());return elements.get(s);},
-    querySelectorAll(){return [];},createElement:el,addEventListener(){}};
+    querySelectorAll(){return [];},createElement:el,addEventListener(name,fn){documentEvents[name]=fn;}};
   const context = {document, console, URL, URLSearchParams, AbortController, Intl, Option:class {},
     location:{hash:''}, window:{addEventListener(name,fn){windowEvents[name]=fn;},dispatchEvent(){}},
     setTimeout(fn,delay){const id=++timerId;timers.set(id,{fn,delay});return id;},clearTimeout(id){timers.delete(id);},
@@ -47,8 +49,15 @@ const vm = require('node:vm');
   const article=document.querySelector('#batch-results').children[0];
   const details=article.children.find(child=>child.className==='batch-plan-details');
   details.open=true;
+  const interrupted = details.listeners.toggle();
+  details.open=false;
+  details.listeners.toggle();
+  assert.equal(requests[3].options.signal.aborted,true);
+  details.open=true;
   const loading=details.listeners.toggle();
-  pending[3](response({detailSnapshot:{status:'ok',data:{},sections:{subjects:[{name:'Physics',teachers:[{name:'Asha',subject:'Physics'}],schedules:[]}]}},
+  pending[3](response({}));
+  await interrupted;
+  pending[4](response({detailSnapshot:{status:'ok',data:{},sections:{subjects:[{name:'Physics',teachers:[{name:'Asha',subject:'Physics'}],schedules:[]}]}},
     freeContentSnapshot:{status:'ok',items:[{title:'Sample demo'}]},planSnapshot:{status:'ok',plans:[{title:'Regular',total:1499,price:3000,priceAfterDiscount:0,tableItems:{Notes:true}}]}}));
   await loading;
   const content=details.children[1];
@@ -61,8 +70,15 @@ const vm = require('node:vm');
   assert.equal(content.children[1].children[1].children[0].children[0].children[0].textContent,'Subjects');
   context.location.hash = '#test-series';
   windowEvents.hashchange();
-  assert.equal(requests[4].path,'/api/test-series?q=');
-  pending[4](response({observedAt:'2026-01-01T10:00:00Z', pageDetails:{
+  const slash = {key:'/',preventDefault(){}};
+  documentEvents.keydown(slash);
+  assert.equal(focused,document.querySelector('#test-series-search'));
+  assert.equal(requests[5].path,'/api/test-series?q=');
+  document.querySelector('#test-series-search').listeners.input();
+  assert.equal(requests[5].options.signal.aborted,true);
+  pending[5](response({items:[]}));
+  timer=[...timers.values()][0]; timers.clear(); timer.fn();
+  pending[6](response({observedAt:'2026-01-01T10:00:00Z', pageDetails:{
     'https://www.pw.live/test-series/exams/sample':{
       sections:[{title:'Test format',points:['Online CBT']}],
       tables:[{title:'Pass comparison',headers:['Feature','Pro'],rows:[['Mock tests','Included']]}],
@@ -70,7 +86,7 @@ const vm = require('node:vm');
     }
   }, items:[
     {name:'Sample test series', categories:['NEET'], sourceUrl:'https://www.pw.live/test-series/exams/sample'},
-    {kind:'pass',name:'Sample pass',exam:'NEET',audience:'Class 11',price:1000,postDiscountPrice:500,duration:12,
+    {kind:'pass',name:'Sample pass',exam:'NEET',audience:'Class 11',currency:'INR',price:1000,postDiscountPrice:500,duration:12,
       durationType:'month',offerings:[{title:'Mock tests',detail:'Sample'}],sourceUrl:'https://www.pw.live/neet/class-11/test-series'}
   ]}));
   await new Promise(resolve=>setImmediate(resolve));
@@ -89,5 +105,13 @@ const vm = require('node:vm');
   sourceDetails.listeners.toggle();
   assert.equal(sourceDetails.children[1].children[2].children[0].children[0].textContent,'Pass comparison');
   assert.equal(sourceDetails.children[1].children[4].children[1].textContent,'12 months');
+  context.location.hash='#batches';
+  windowEvents.hashchange();
+  documentEvents.keydown(slash);
+  assert.equal(focused,input);
+  context.location.hash='#all';
+  windowEvents.hashchange();
+  documentEvents.keydown(slash);
+  assert.equal(focused,document.querySelector('#search'));
   console.log('Live batch search debounce, cancellation and stale response checks passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -50,3 +50,65 @@ A public deployment check found single-segment `/api/session` working while `/ap
 After the routing release, public config returned 200 and Google-enabled true. Login preparation still failed after the pool timeout. The user's Render logs identified `SSL error: certificate verify failed` before database authentication. Native SQL checks confirmed role membership/CONNECT and SST flow-table privileges were present. The adapter's former system-CA default omitted the Supabase database root. It now uses the bundled public provider CA with verify-full, preserving hostname verification and explicit operator CA overrides. No database schema, grants, passwords, shared SSL setting or DRIP data was changed for this fix.
 
 45 Python tests pass, including four TLS trust/override/pool regression checks, plus the Node gateway and frontend checks. A credential-free TLS handshake to the actual configured session-pooler host verified its chain/hostname using the bundled CA and negotiated TLS 1.3. A wrong expected hostname was rejected (verification error 62). The public CA provenance/fingerprint is documented in deployment/certs/README.md. These pre-authentication checks do not prove database credential correctness or actual PW Google sign-in; live login preparation must be checked after Render redeploys.
+
+## Production hardening acceptance
+
+The repository checks cover hosted fail-closed startup, Google domain and nonce validation, the native form callback, session cookie flags, nested directory allowlisting, sanitized logs, search filters, currency, testing flags, shortcuts and aborted detail requests. CI targets Python 3.12 and Node 22.
+
+Live Google OAuth, browser keyboard and accessibility UAT, and end-to-end validation against the production PostgreSQL deployment remain unverified. Include a real managed Google account, an authorized admin and agent read/write pass, session expiry and sign-out, slash navigation, screen reader announcements and keyboard-only navigation. Confirm the production migration and dedicated-role grants before recording acceptance. [Deployment checklist](deployment.md)
+
+### Local audit results
+
+`python -m unittest discover -s tests -v` passed all 102 tests. `python scripts/check.py` passed with Node 20.20.0. The Vercel asset build passed and excluded the local invite UI. A synthetic PostgreSQL smoke test verified migration application, backfill from successful runs, indexed search phrase boundaries, directory import auditing, and the audit table's append-only runtime grant. CI specifies Node 22 for release checks.
+
+The portal displays source status on each batch. The active-only snapshot does not offer a status filter. Background Updates polling runs while the Updates tab is visible. The unread badge refreshes when returning to Updates.
+
+### Changed files
+
+| File | Change |
+| --- | --- |
+| `.github/workflows/catalog-sync.yml` | Pass the configured PW organization and Supabase project reference to the crawler. |
+| `.github/workflows/ci.yml` | Add read-only push and pull request checks. |
+| `api/gateway.js` | Validate app origin and POST markers, forward a request ID, and handle the native Google callback. |
+| `deployment/backend.py` | Fail closed on invalid hosted config, remove legacy auth routes, use Lax cookies, validate catalog filters, and sanitize error logs. |
+| `deployment/google_login.py` | Require the verified managed domain claim and expose a typed denial. |
+| `deployment/postgres_store.py` | Index batch search through the migration, bind filters, read successful Test Series snapshots, and add audit events and credential retention. |
+| `deployment/vercel/build.cjs` | Build the hosted frontend from an explicit asset list. |
+| `render.yaml` | Remove legacy bootstrap environment entries. |
+| `scripts/check.py` | Check UTF-8 text and regressions in UI separators. |
+| `scripts/cleanup_sst.py` | Add an operator command to remove expired SST auth records. |
+| `scripts/sync_catalog.py` | Validate crawler configuration and remove legacy report generation. |
+| `server.py` | Share the directory projection and serve invite controls in loopback preview. |
+| `src/announcements.js` | Bound login recovery and pause background polling outside visible Updates. |
+| `src/app.js` | Route shortcuts by view, cancel superseded requests, render source-backed details, and distinguish failure and empty states. |
+| `src/batch-display.mjs` | Display explicit source currency and the three testing-flag states. |
+| `src/catalog_sync.py` | Validate destination configuration, persist Test Series observations, batch writes, and normalize unordered alert fields. |
+| `src/directory.py` | Share the strict nested directory allowlist. |
+| `src/index.html` | Simplify hosted sign-in copy and add source coverage and catalog controls. |
+| `src/local-users.js` | Preserve invite controls for loopback preview. |
+| `src/public_catalog.py` | Validate the configured organization, align allowed PW hosts, retain source currency, and remove legacy helpers. |
+| `src/users.js` | Show administrative account email and status and add account search. |
+| `README.md` | Update configuration, verification, and deployment requirements. |
+| `docs/catalog-sync.md` | Document crawler configuration, source limits, and successful snapshot storage. |
+| `docs/deployment.md` | Document the migration order, rate limits, secret rotation, and rollout acceptance. |
+| `docs/google-login.md` | Document managed domain enforcement, origin setup, and live sign-in checks. |
+| `docs/prd-delivery.md` | Record delivered PRD scope and deferred stakeholder decisions. |
+| `docs/render-vercel-supabase.md` | Document shared-project isolation and hosting requirements. |
+| `docs/verification.md` | Record automated checks, the change inventory, and outstanding acceptance. |
+
+### Added or updated regression coverage
+
+| File | Coverage |
+| --- | --- |
+| `tests/batch-display.mjs` | Missing and explicit currency, invalid amounts, and known or unknown testing flags. |
+| `tests/batch-search.cjs` | Route-aware slash focus, retry after an aborted batch detail request, and cancellation of stale Test Series results. |
+| `tests/gateway.cjs` | Missing or invalid origin, request-marker forwarding, native form callback, and Lax cookie handling. |
+| `tests/google-button.cjs` | Login recovery begins with a bounded backoff after a temporary service failure. |
+| `tests/test_catalog_search.py` | Indexed phrase and batch-code lookup, bound filters, unavailable states, and successful-run Test Series reads. |
+| `tests/test_catalog_sync.py` | Required crawler environment, PW apex URL, and unchanged schedule or demo lists after reordering. |
+| `tests/test_deployment_api.py` | Hosted invite route removal, admin guards, nested directory projection, and request-log redaction. |
+| `tests/test_google_login.py` | Missing or invalid Google configuration, managed-domain enforcement, native form login, replay protection, Lax cookies, and removal of hosted legacy routes. |
+
+### Prepared SQL
+
+`deployment/supabase/catalog_production_hardening.sql` adds SST-scoped indexed search, Test Series tables and backfill, append-only audit events, and credential expiry indexes. The migration is pending Supabase review and application. [Migration](../deployment/supabase/catalog_production_hardening.sql)

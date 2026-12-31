@@ -31,3 +31,17 @@ FR-01 is implemented as an initial navigation direction; compact home update lif
 ## Validation limits
 
 Existing authentication/security checks and app build checks are used for this increment. No invented student data, new shared Auth configuration, DRIP changes, paid services or policy inference are needed. Production smoke checks can establish asset availability, not a completed authenticated user journey.
+
+## Production review and open decisions
+
+| Requirement | Scope awaiting sign-off |
+| --- | --- |
+| FR-01 | Confirm the three-tab navigation and the existing Test Series tab with the SST pilot under D01 and D09. |
+| FR-06 | Await D04 and D08, including the ZTP SOP and approved reply variants. All 43 S5 response topics remain unpublished. |
+| FR-07 | Confirm severity, expiry, audience, ETA and acknowledgement under D06. |
+| FR-08 and FR-09 | Confirm historical pricing evidence, purchase eligibility and policy rules under D02 and D03. |
+| FR-10 | Agree granular verifier and publisher role grants under D04. |
+| FR-11 | Agree contextual report ownership, routing and retention under D04. |
+| FR-12 to FR-14, FR-16 and FR-17 | Await authorized escalation, ECOM, Real Test, orientation and student or AI evidence under D02?D09 as applicable. Existing Test Series references use public discovery. |
+
+D05 controls student access scope. D07 controls escalation operations. D10 requires the authoritative extraction contract, completeness counts, typed data and update semantics. D01?D10 remain stakeholder decisions. [Open decisions](open-decisions.md)

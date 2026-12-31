@@ -1,12 +1,15 @@
-"""Read-only public PW catalog collection, resumable through a local HTTP cache."""
+"""Read-only public catalog observations, cached per run.
+
+Penpencil public endpoints and Next.js Flight parsing are unverified scrape
+adapters. Keep their data separate from business rules until D02/D10 approval.
+"""
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
-from html import unescape, escape
+from html import unescape
 from html.parser import HTMLParser
-import csv
 import json
 from math import ceil
 from pathlib import Path
@@ -22,13 +25,12 @@ import xml.etree.ElementTree as ET
 
 REPO=Path(__file__).resolve().parents[1]
 ROOT=REPO/'local'/'catalog-sync'
-from src.batch_crawler import flight_nodes, objects, plain, amount
+from src.batch_crawler import flight_nodes, objects, plain
 from src.test_series_details import public_test_page_details
 
 OUT=ROOT/'full-export'
 CACHE=OUT/'cache'
 AGENT='SSTConnectCatalog/1.0'
-ORG='5eb393ee95fab7468a79d189'
 API='https://api.penpencil.co'
 SITE='https://www.pw.live'
 TEST_SERIES_PATH='/test-series/exams'
@@ -59,7 +61,7 @@ def safe_url(url):
         raise ValueError('Unexpected URL protocol/credentials')
     if PRIVATE_SITE_PATH.match(p.path):
         raise ValueError('Private study area excluded')
-    if p.hostname=='www.pw.live':
+    if p.hostname in ('www.pw.live','pw.live'):
         if ((p.path == TEST_SERIES_PATH and (not p.query or TEST_SERIES_TAG.fullmatch(p.query)))
                 or (not p.query and (p.path == '/test-series' or TEST_SERIES_HUB.fullmatch(p.path)
                                      or TEST_SERIES_AUDIENCE.fullmatch(p.path) or TEST_SERIES_RESOURCE.fullmatch(p.path)))):
@@ -101,7 +103,9 @@ def get(url, cache_response=True):
             next_request=max(next_request,time.monotonic())+0.25
         if delay:time.sleep(delay)
         headers={'User-Agent':AGENT,'Accept':'application/json,text/html,application/xml,text/plain'}
-        if urlsplit(url).hostname=='api.penpencil.co':headers.update({'client-type':'web','organizationid':ORG})
+        if urlsplit(url).hostname=='api.penpencil.co':
+            from src.catalog_sync import configured_org
+            headers.update({'client-type':'web','organizationid':configured_org()})
         try:
             with opener.open(Request(url,headers=headers),timeout=30) as response:
                 raw=response.read(16_000_001)
@@ -260,6 +264,9 @@ def test_series_passes(html, source_url):
                     continue
                 audience, url = cohorts.get(card.get('cohortId'), (None, source_url))
                 item = {'key':key, 'kind':'pass', 'name':plain(name)[:300], 'sourceUrl':url, 'categories':{'Real Test Pass'}}
+                currency = card.get('currency')
+                if isinstance(currency,str) and re.fullmatch(r'[A-Za-z]{3}',currency.strip()):
+                    item['currency'] = currency.strip().upper()
                 if exam:
                     item['exam'] = exam
                     item['overviewUrl'] = source_url
@@ -795,116 +802,6 @@ def collect_free_content_snapshots(batch_ids):
             if len(results)%100==0 or len(results)==len(batch_ids):
                 print(f'FREE_CONTENT completed={len(results)}/{len(batch_ids)} unavailable={sum(v["status"] != "ok" for v in results.values())}',flush=True)
     return results
-
-
-def enrich():
-    records=read('listing-batches.json',{})
-    active={bid:r for bid,r in records.items() if r['batch'].get('status')=='Active'}
-    print(f'ENRICH active_batches={len(active)}',flush=True)
-    details={};plans={};audit={}
-    def fetch(bid):
-        outcome={'batchId':bid}
-        for key,path in (('detail','/v3/batches/'+bid+'/details'),('plans','/v3/public/batch-service/batch-plans/'+bid+'/compare-plans')):
-            try:
-                data,meta=api(API+path);outcome[key]={'data':data,'meta':meta}
-            except Exception as error:outcome[key]={'error':type(error).__name__,'status':getattr(error,'code',None)}
-        return outcome
-    done=0
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        pending={pool.submit(fetch,bid):bid for bid in active}
-        for future in as_completed(pending):
-            bid=pending[future]
-            try:
-                outcome=future.result();audit[bid]={}
-                d=outcome['detail']
-                if isinstance(d.get('data'),dict) and d['data'].get('_id')==bid:
-                    details[bid]=normalized_batch({'batch':d['data'],'sourceUrl':d['meta']['url'],'observedAt':d['meta']['observedAt'],'groups':active[bid]['groups']})
-                    audit[bid]['detail']='ok'
-                else:
-                    details[bid]=normalized_batch(active[bid]);audit[bid]['detail']=d.get('error','IdentityMismatch');audit[bid]['detailHttpStatus']=d.get('status')
-                p=outcome['plans'];data=p.get('data')
-                if isinstance(data,dict) and isinstance(data.get('plans'),list):
-                    rows=[]
-                    for row in data['plans']:
-                        fields=['_id','batchId','title','status','businessOffering','type','planType','total','price','priceAfterDiscount',
-                            'discount','currency','tax','itemsTotal','marketingCutPrice','duration','durationType','tillDate','createdAt','updatedAt',
-                            'itemsIncluded','offerings','offeringData','tableItems','priceComponents','descriptionPointers','showAddon','showFBT']
-                        projected={key:row.get(key) for key in fields}
-                        projected.update({'sourceUrl':p['meta']['url'],'sourceObservedAt':p['meta']['observedAt']})
-                        rows.append(projected)
-                    plans[bid]={'plans':rows,'comparisonTable':data.get('comparisonTable'),'tableType':data.get('tableType')}
-                    audit[bid]['plans']='ok'
-                else:plans[bid]={'plans':[]};audit[bid]['plans']=p.get('error','UnexpectedPlanShape');audit[bid]['plansHttpStatus']=p.get('status')
-            except Exception as error:
-                details[bid]=normalized_batch(active[bid]);plans[bid]={'plans':[]};audit[bid]={'error':type(error).__name__}
-            done+=1
-            if done%50==0 or done==len(active):
-                write('active-batches.json',details);write('batch-plans.json',plans);write('enrichment-audit.json',audit)
-                print(f'ENRICH completed={done}/{len(active)} plans={sum(len(v["plans"]) for v in plans.values())}',flush=True)
-
-
-def cell(value):
-    if isinstance(value,(list,dict)):value=json.dumps(value,ensure_ascii=False,default=str)
-    if isinstance(value,str) and value.lstrip().startswith(('=','+','-','@')):value="'"+value
-    return value
-
-
-def csv_file(name,rows,fields):
-    with (OUT/name).open('w',encoding='utf-8-sig',newline='') as stream:
-        writer=csv.DictWriter(stream,fieldnames=fields,extrasaction='ignore');writer.writeheader()
-        for row in rows:writer.writerow({k:cell(row.get(k)) for k in fields})
-
-
-def report():
-    batches={bid:normalized_batch(r) for bid,r in read('listing-batches.json',{}).items() if r['batch'].get('status')=='Active'}
-    batches.update(read('active-batches.json',{}))
-    plans=read('batch-plans.json',{});audit=read('enrichment-audit.json',{});groups=read('groups.json',{})
-    active={bid:r for bid,r in batches.items() if r.get('status')=='Active'}
-    batch_rows=[];plan_rows=[];benefits=[]
-    for bid,batch in sorted(active.items(),key=lambda x:(str(x[1].get('name')),x[0])):
-        available=plans.get(bid,{}).get('plans',[])
-        batch_rows.append({**batch,'observedPlanCount':len(available),'detailFetch':audit.get(bid,{}).get('detail'),
-                           'plansFetch':audit.get(bid,{}).get('plans')})
-        for plan in available:
-            plan_rows.append({**plan,'batchId':bid,'batchName':batch.get('name')})
-            for label,included in (plan.get('tableItems') or {}).items() if isinstance(plan.get('tableItems'),dict) else []:
-                benefits.append({'batchId':bid,'batchName':batch.get('name'),'planId':plan.get('_id'),'planTitle':plan.get('title'),
-                                 'benefit':label,'included':included,'sourceObservedAt':plan.get('sourceObservedAt')})
-    batch_fields=['_id','name','batchName','slug','status','type','organizationId','countryGroup','language','class','exam','board',
-        'startDate','endDate','classEndDate','registrationStartDate','registrationEndDate','courseYear','examYear','mode',
-        'isTestingBatch','isCombo','comboItems','fee','planCount','observedPlanCount','description','shortDescription','groups',
-        'sourceUrl','sourceObservedAt','detailFetch','plansFetch','approvalStatus']
-    csv_file('active-batches.csv',batch_rows,batch_fields)
-    csv_file('active-batch-plans.csv',plan_rows,['batchId','batchName','_id','title','status','businessOffering','type','total','price',
-        'priceAfterDiscount','discount','currency','tax','itemsTotal','marketingCutPrice','duration','durationType','tillDate','itemsIncluded',
-        'offerings','sourceUrl','sourceObservedAt'])
-    csv_file('plan-benefits.csv',benefits,['batchId','batchName','planId','planTitle','benefit','included','sourceObservedAt'])
-    csv_file('category-coverage.csv',list(groups.values()),['id','name','pageSlug','expected','rowsObserved','uniqueIds','limit','missingPages','completeByReportedCount'])
-    discover=read('discovery.json',{});collection=read('collection-audit.json',{})
-    summary={'scope':'PW public website catalog reachable through published sitemaps/navigation and frontend-declared public APIs',
-        'allDatabaseBatchesGuaranteed':False,'activeDefinition':'explicit status == Active; no inferred date/eligibility rule',
-        'activeBatches':len(active),'plans':len(plan_rows),'benefitRows':len(benefits),
-        'testingBatchesFlagged':sum(r.get('isTestingBatch') is True for r in active.values()),
-        'listingPages':len(discover.get('listingPages',[])),'categoryQueries':len(discover.get('categories',{})),
-        'groups':len(groups),'groupsCompleteByReportedCount':sum(g['completeByReportedCount'] for g in groups.values()),
-        'discoveryErrors':len(discover.get('errors',[])),'collectionErrors':len(collection.get('errors',[])),
-        'detailBatchesFetched':sum(a.get('detail')=='ok' for a in audit.values()),'planBatchesFetched':sum(a.get('plans')=='ok' for a in audit.values()),
-        'detailBatchesNotFetched':sum(bid not in audit for bid in active),'planBatchesNotFetched':sum(bid not in audit for bid in active),
-        'detailFailures':sum(a.get('detail')!='ok' for a in audit.values()),'planFailures':sum(a.get('plans')!='ok' for a in audit.values()),
-        'scopeLimitations':['Public catalog is not an inventory of private/unpublished/other-host PW batches.',
-            'A current observed snapshot is not historical purchased eligibility.'],
-        'sourceObservationStart':min((r['sourceObservedAt'] for r in active.values()),default=None),
-        'sourceObservationEnd':max((r['sourceObservedAt'] for r in active.values()),default=None)}
-    write('summary.json',summary)
-    categories=defaultdict(set)
-    for bid,batch in active.items():
-        for gid in batch.get('groups',[]):
-            category=str(groups.get(gid,{}).get('pageSlug') or '').strip('/').split('/')[0] or 'unknown'
-            categories[category].add(bid)
-    write('category-counts.json',{key:len(ids) for key,ids in sorted(categories.items())})
-    (OUT/'README.md').write_text('# PW public active-batch export\n\n'+json.dumps(summary,indent=2)+'\n\nFiles: active-batches.csv, active-batch-plans.csv, plan-benefits.csv, category-coverage.csv. Detailed JSON and immutable response cache retained locally. No login tokens, no cookies, no paid Apify run, no production import.\n',encoding='utf-8')
-    print(json.dumps(summary),flush=True)
-
 
 
 def configure(output):

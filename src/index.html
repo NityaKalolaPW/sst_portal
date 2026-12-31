@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="SST Connect internal support directory and team issue updates — local preview">
+  <meta name="description" content="SST Connect internal support directory and team issue updates">
   <title>SST Connect | Agent workspace</title>
   <link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
@@ -31,7 +31,7 @@
       <a href="#test-series" data-view="test-series">Test series</a>
       <a href="#all" data-view="all"><span aria-hidden="true">⌕</span> Help guides</a>
     </nav>
-    <div class="side-footer"><span class="local-dot"></span> Local preview<p>Source directory &amp; team updates</p><div class="team"><span class="team-icon">PW</span><span>Student Support Team<small>Agent workspace</small></span></div></div>
+    <div class="side-footer"><div class="team"><span class="team-icon">PW</span><span>Student Support Team<small>Agent workspace</small></span></div></div>
   </aside>
   <div class="workspace">
     <header><span>Workspace <span class="slash">/</span> <b id="breadcrumb">Find support</b></span><div class="header-actions">      <a id="users-nav" href="#users" data-view="users" hidden><span aria-hidden="true">♧</span> Manage workspace</a><a id="notification-link" href="#updates">Notifications <span id="unread-badge" hidden>0</span></a><span id="signed-in-name" hidden></span><button id="sign-out" class="secondary-button" type="button" hidden>Sign out</button><span class="internal">INTERNAL PW</span></div></header>
@@ -40,11 +40,28 @@
       <section id="batches-view" aria-labelledby="batches-title" hidden>
         <div class="intro"><div><div class="eyebrow">PUBLIC CATALOG</div><h1 id="batches-title">Batch details</h1><p>Search active batches found in PW’s public catalog.</p></div><div class="read-only">Read only · source status: Active</div></div>
         <div class="search-panel batch-search"><label for="batch-search">Search by batch, exam, class or language</label><div class="batch-search-row"><input id="batch-search" type="search" maxlength="120" placeholder="Try Arjuna, NEET, Class 11…" aria-describedby="batch-search-hint"><button id="batch-search-button" class="publish-button" type="button">Search</button></div><p id="batch-search-hint" class="muted small">Results update as you type and match whole words or phrases.</p></div>
+        <p class="directory-note">Coverage is limited to the reachable PW public catalog snapshot. Historical purchase eligibility requires separate evidence.</p>
+        <details class="search-panel">
+          <summary>Batch filters</summary>
+          <form id="batch-filters">
+            <div class="filters">
+              <label for="batch-filter-exam">Exam<input id="batch-filter-exam" maxlength="120"></label>
+              <label for="batch-filter-class">Class<input id="batch-filter-class" maxlength="120"></label>
+              <label for="batch-filter-board">Board<input id="batch-filter-board" maxlength="120"></label>
+              <label for="batch-filter-language">Language<input id="batch-filter-language" maxlength="120"></label>
+              <label for="batch-filter-mode">Mode<input id="batch-filter-mode" maxlength="120"></label>
+              <label for="batch-filter-category">Category<input id="batch-filter-category" maxlength="120"></label>
+            </div>
+            <button class="secondary-button" type="submit">Apply filters</button>
+            <button id="batch-clear-filters" class="text-button" type="button">Clear filters</button>
+          </form>
+        </details>
         <p id="catalog-sync-status" class="catalog-sync-status" role="status" aria-live="polite">Checking catalog sync status…</p>
         <p id="batch-status" class="update-status" role="status" aria-live="polite"></p>
+        <button id="batch-retry" class="secondary-button" type="button" hidden>Retry loading batches</button>
         <div id="batch-results" class="batch-results"></div>
         <div class="issue-pagination"><button id="batch-prev" class="secondary-button" type="button" hidden>Previous</button><span id="batch-page" class="muted small"></span><button id="batch-next" class="secondary-button" type="button" hidden>Next</button></div>
-        <p class="muted small">Prices and dates reflect the last successful catalog sync. Prices default to INR when the source does not specify a currency. Confirm current details on the linked PW page before relying on them.</p>
+        <p class="muted small">Prices and dates reflect the last successful catalog sync. Confirm current details on the linked PW page before relying on them.</p>
       </section>
       <section id="test-series-view" aria-labelledby="test-series-title" hidden>
         <div class="intro"><div><h1 id="test-series-title">Test series</h1><p>Find test series and preparation resources listed on PW.</p></div></div>
@@ -56,11 +73,12 @@
           </div>
         </form>
         <p id="test-series-status" class="update-status" role="status" aria-live="polite"></p>
+        <button id="test-series-retry" class="secondary-button" type="button" hidden>Retry loading test series</button>
         <div id="test-series-results"></div>
       </section>
       <section id="updates-view" aria-labelledby="updates-title" hidden>
         <div class="intro home-intro"><div><div class="eyebrow">YOUR SST WORKSPACE</div><h1 id="updates-title">Everything you need, in one place.</h1><p>Find batch details, support resources and the latest team updates.</p></div><div class="home-graphic" aria-hidden="true"><svg viewBox="0 0 160 110" fill="none"><circle cx="80" cy="55" r="49" fill="#DDE8FF"/><path d="M40 40h80v48H40z" fill="white" stroke="#8BA8E4" stroke-width="3"/><path d="M51 52h35M51 62h26M51 72h19" stroke="#7899DC" stroke-width="4" stroke-linecap="round"/><circle cx="108" cy="69" r="17" fill="#4168CB"/><path d="m101 69 5 5 9-10" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M27 27v12m-6-6h12m93-12v10m-5-5h10" stroke="#7697DC" stroke-width="3" stroke-linecap="round"/></svg></div></div>
-        <div id="access-message" class="directory-note"><p>Sign in above with your PW Google account. If your administrator provided a private access link, you can also use that link.</p></div>
+        <div id="access-message" class="directory-note"><p>Sign in with your PW Google account.</p></div>
         <div id="issue-live" class="update-status" role="status" aria-live="polite"></div>
 
         <section class="home-quick" id="home-quick" aria-labelledby="quick-title" hidden><div class="section-heading"><div><span class="eyebrow">GET STARTED</span><h2 id="quick-title">Quick access</h2></div><span class="section-hint">Your everyday tools</span></div><div class="quick-grid"><a href="#batches"><span class="quick-icon" aria-hidden="true">▦</span><strong>Batch details</strong><span>Find a batch by name or ID</span><span class="quick-arrow" aria-hidden="true">↗</span></a><a href="#forms"><span class="quick-icon" aria-hidden="true">▤</span><strong>Find a form</strong><span>Choose the right request form</span><span class="quick-arrow" aria-hidden="true">↗</span></a><a href="#escalations"><span class="quick-icon" aria-hidden="true">◎</span><strong>Find a contact</strong><span>Category and team references</span><span class="quick-arrow" aria-hidden="true">↗</span></a><a href="#all"><span class="quick-icon" aria-hidden="true">◇</span><strong>Help guides</strong><span>Browse support resources</span><span class="quick-arrow" aria-hidden="true">↗</span></a></div></section>
@@ -84,9 +102,11 @@
           <label for="issue-source">Source link <span class="muted">(optional)</span></label><input id="issue-source" name="source" type="url" maxlength="2048" placeholder="https://…">
           <button id="publish-button" class="publish-button" type="submit">Publish &amp; notify everyone</button></fieldset>
           <p id="publish-status" role="status" aria-live="polite"></p>
-        </form><form id="add-agent" class="search-panel"><h2>Add an agent</h2><label for="agent-name">Display name</label><input id="agent-name" maxlength="100" required autocomplete="off"><button id="add-agent-button" class="publish-button" type="submit">Create access link</button></form>
-        <p id="users-status" role="status" aria-live="polite"></p><div id="agent-link-panel" class="search-panel" hidden><label for="agent-link">Private single-use access link</label><input id="agent-link" readonly><p class="muted small">Expires after 24 hours. Share it directly with the intended agent. No email is sent automatically.</p><button id="hide-agent-link" class="secondary-button" type="button">Hide link</button></div>
-        <div class="results-header"><h2>Workspace accounts</h2><button id="refresh-users" class="secondary-button" type="button">Refresh</button></div><div id="users-list"></div></div>
+        </form>
+        <p id="users-status" role="status" aria-live="polite"></p>
+        <div class="results-header"><h2>Workspace accounts</h2><button id="refresh-users" class="secondary-button" type="button">Refresh</button></div>
+        <div class="search-panel"><label for="users-filter">Search accounts</label><input id="users-filter" type="search" maxlength="120" placeholder="Name, email or account status"></div>
+        <div id="users-list"></div></div>
       </section>
       <div id="directory-view">
       <div class="resource-links" aria-label="Support resources"><a href="#all">All resources</a><a href="#forms">Forms</a><a href="#escalations">Escalation contacts</a></div>
@@ -98,7 +118,8 @@
         <div class="filters"><label>Group<select id="group"><option value="">All groups</option></select></label><label id="fill-filter">Filled by<select id="filled-by"><option value="">Anyone</option><option>Agent</option><option>Student</option></select></label><button id="clear" class="text-button" type="button">Clear filters</button></div>
       </section>
       <div class="directory-note"><span aria-hidden="true">ⓘ</span><p>Use the source instructions when choosing a form. A listed contact is a directory reference; escalation timing is not defined here.</p></div>
-      <section aria-label="Search results"><div class="results-header"><h2 id="results-title">Directory</h2><span id="result-count" role="status" aria-live="polite"></span></div><div id="results"><div class="empty"><h3>Loading directory…</h3><p>Reading the local source snapshot.</p></div></div></section>
+      <button id="directory-retry" class="secondary-button" type="button" hidden>Retry loading directory</button>
+      <section aria-label="Search results"><div class="results-header"><h2 id="results-title">Directory</h2><span id="result-count" role="status" aria-live="polite"></span></div><div id="results"><div class="empty"><h3>Loading directory…</h3></div></div></section>
       <footer><span id="observation">Source observation unavailable</span><span>Check the original source for later changes.</span></footer>
       </div>
     </main>

@@ -3,9 +3,22 @@ from datetime import datetime, timezone, timedelta
 from hashlib import sha256
 from pathlib import Path
 import json
+import os
 import re
 
-PROJECT = 'hrzdnklcqcbygsvugowk'
+def configured_org():
+    value = os.environ.get('SST_PW_ORG_ID','')
+    if not re.fullmatch(r'[0-9a-f]{24}',value):
+        raise ValueError('Invalid SST_PW_ORG_ID')
+    return value
+
+
+def configured_project():
+    value = os.environ.get('SST_SUPABASE_PROJECT_REF','')
+    if not re.fullmatch(r'[a-z0-9]{20}',value):
+        raise ValueError('Invalid SST_SUPABASE_PROJECT_REF')
+    return value
+
 EXPECTED_REDIRECT_PATHS = {
     '/school-prep/class-11/batches', '/school-prep/class-12/batches',
 }
@@ -67,6 +80,7 @@ def load_snapshot(folder, now=None, minimum_groups=10):
     discovery, audit = read('discovery.json'), read('collection-audit.json')
     groups, records = read('groups.json'), read('listing-batches.json')
     now = now or datetime.now(timezone.utc)
+    organization = configured_org()
     if not discovery.get('categories') or discovery.get('unvisitedListingPaths') or discovery.get('sitemapErrors'):
         raise ValueError('Discovery is incomplete')
     if any(not expected_obsolete_listing(e) for e in discovery.get('errors', [])):
@@ -90,7 +104,7 @@ def load_snapshot(folder, now=None, minimum_groups=10):
             raise ValueError('Invalid batch identity')
         if stamp.tzinfo is None or not timedelta(minutes=-5) <= now - stamp <= timedelta(hours=24):
             raise ValueError('Snapshot is stale or has invalid observation times')
-        if batch.get('organizationId') != '5eb393ee95fab7468a79d189':
+        if batch.get('organizationId') != organization:
             raise ValueError('Unexpected source organization')
         if batch.get('status') == 'Active':
             normalized = normalized_batch(record)
@@ -113,6 +127,19 @@ def check_baseline(summary, previous):
         raise ValueError('Coverage dropped over 20%; existing inventory preserved for review')
 
 
+def ordered_records(records):
+    return sorted(records,key=lambda record:json.dumps(record,sort_keys=True,ensure_ascii=False,default=str))
+
+
+def normalize_schedules(value):
+    if isinstance(value,dict):
+        return {key:ordered_records(item) if key == 'schedules' and isinstance(item,list)
+                else normalize_schedules(item) for key,item in value.items()}
+    if isinstance(value,list):
+        return [normalize_schedules(item) for item in value]
+    return value
+
+
 def payload_hash(payload):
     content = {k: v for k, v in payload.items() if k not in ('sourceObservedAt', 'sourceUrl')}
     if isinstance(content.get('planSnapshot'), dict):
@@ -123,9 +150,10 @@ def payload_hash(payload):
             detail['data'] = {k:v for k,v in detail['data'].items() if k not in ('sourceObservedAt','sourceUrl')}
         if isinstance(detail.get('sections'), dict):
             detail['sections'] = {k:v for k,v in detail['sections'].items() if k != 'descriptionBlocks'}
-        content['detailSnapshot'] = detail
+        content['detailSnapshot'] = normalize_schedules(detail)
     if isinstance(content.get('freeContentSnapshot'), dict):
-        content['freeContentSnapshot'] = {k:v for k,v in content['freeContentSnapshot'].items() if k != 'observedAt'}
+        content['freeContentSnapshot'] = {k:ordered_records(v) if k == 'items' and isinstance(v,list) else v
+                                          for k,v in content['freeContentSnapshot'].items() if k != 'observedAt'}
     if 'groups' in content:
         content['groups'] = sorted(set(content['groups']))
     return sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -187,7 +215,7 @@ def batch_changes(previous, current):
             walk(old.get('comparisonTable'), new.get('comparisonTable'), 'planComparison')
             walk(old.get('tableType'), new.get('tableType'), 'planTableType')
         else:
-            walk(old[data_key], new[data_key], 'details')
+            walk(normalize_schedules(old[data_key]), normalize_schedules(new[data_key]), 'details')
             if isinstance(old.get('sections'),dict) and isinstance(new.get('sections'),dict):
                 left, right = (dict(snapshot['sections']) for snapshot in (old, new))
                 for sections in (left, right):
@@ -201,10 +229,10 @@ def batch_changes(previous, current):
                                 teacher['name'] for teacher in subject.get('teachers',[]) if teacher.get('name')
                             })} for subject in subjects
                         }
-                walk(left,right,'details.sections')
+                walk(normalize_schedules(left),normalize_schedules(right),'details.sections')
     old, new = previous.get('freeContentSnapshot'), current.get('freeContentSnapshot')
     if isinstance(old,dict) and isinstance(new,dict) and old.get('status') in ('ok','stale') and new.get('status')=='ok' and isinstance(old.get('items'),list) and isinstance(new.get('items'),list):
-        walk(old['items'],new['items'],'freeContent')
+        walk(ordered_records(old['items']),ordered_records(new['items']),'freeContent')
     return changes
 
 
@@ -245,8 +273,9 @@ def test_series_changes(previous, current):
 
 
 def validate_connection_target(user, host):
-    direct = host == 'db.' + PROJECT + '.supabase.co' and user == 'sst_connect_runtime'
-    pooled = host.endswith('.pooler.supabase.com') and user == 'sst_connect_runtime.' + PROJECT
+    project = configured_project()
+    direct = host == 'db.' + project + '.supabase.co' and user == 'sst_connect_runtime'
+    pooled = bool(re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)*\.pooler\.supabase\.com', host)) and user == 'sst_connect_runtime.' + project
     if not (direct or pooled):
         raise ValueError('Use the dedicated SST runtime connection for the confirmed project')
 
@@ -280,28 +309,37 @@ class CatalogStore:
         with self.db.transaction():
             self.db.execute('SET LOCAL ROLE sst_connect_backend')
             self.db.execute('SELECT pg_advisory_xact_lock(746383430)')
-            row = self.db.execute("""SELECT summary->'testSeriesSnapshot'
-                FROM sst_connect.catalog_sync_runs
-                WHERE id<>%s AND summary->'testSeriesSnapshot'->>'status'='ok'
-                ORDER BY started_at DESC LIMIT 1""", (run_id,)).fetchone()
-            previous = row[0] if row else None
+            row = self.db.execute("""SELECT t.run_id,t.observed_at,t.format_version,t.includes_passes
+                FROM sst_connect.test_series_runs t JOIN sst_connect.catalog_sync_runs r ON r.id=t.run_id
+                WHERE r.status='success' AND t.status='ok' ORDER BY t.observed_at DESC LIMIT 1""").fetchone()
+            previous = None
+            if row:
+                items = self.db.execute('SELECT payload FROM sst_connect.test_series_items WHERE run_id=%s ORDER BY position', (row[0],)).fetchall()
+                pages = self.db.execute('SELECT source_url,payload FROM sst_connect.test_series_pages WHERE run_id=%s', (row[0],)).fetchall()
+                previous = {'observedAt':row[1].isoformat(), 'formatVersion':row[2], 'includesPasses':row[3],
+                            'items':[record[0] for record in items], 'pageDetails':dict(pages)}
             if previous and snapshot['status'] == 'ok' and snapshot.get('detailFailures'):
                 prior_pages = previous.get('pageDetails', {})
                 recovered = {url:{**prior_pages[url], 'stale':True}
                              for url in snapshot['detailFailures'] if url in prior_pages}
                 snapshot = {**snapshot,'pageDetails':{**recovered,**snapshot.get('pageDetails', {})}}
-            snapshot = {**snapshot, 'alerts':test_series_changes(previous, snapshot),
-                        'baselineAt':previous['observedAt'] if previous else None}
-            self.db.execute("""UPDATE sst_connect.catalog_sync_runs
-                SET summary=coalesce(summary, '{}'::jsonb) || %s
-                WHERE id=%s AND status='running'""",
-                (Jsonb({'testSeriesSnapshot': snapshot}), run_id))
+            self.db.execute("""INSERT INTO sst_connect.test_series_runs
+                (run_id,status,observed_at,baseline_at,format_version,includes_passes,detail_failures,alerts)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (run_id,snapshot['status'],snapshot.get('observedAt'),previous['observedAt'] if previous else None,
+                 snapshot.get('formatVersion'),snapshot.get('includesPasses',False),Jsonb(snapshot.get('detailFailures',[])),
+                 Jsonb(test_series_changes(previous,snapshot))))
+            with self.db.cursor() as cursor:
+                cursor.executemany('INSERT INTO sst_connect.test_series_items(run_id,position,payload) VALUES(%s,%s,%s)',
+                    [(run_id,idx,Jsonb(item)) for idx,item in enumerate(snapshot.get('items',[]))])
+                cursor.executemany('INSERT INTO sst_connect.test_series_pages(run_id,source_url,payload) VALUES(%s,%s,%s)',
+                    [(run_id,url,Jsonb(page)) for url,page in snapshot.get('pageDetails',{}).items()])
 
     def publish(self, run_id, batches, summary):
         from psycopg.types.json import Jsonb
         with self.db.transaction():
             self.db.execute('SET LOCAL ROLE sst_connect_backend')
-            self.db.execute("SET LOCAL statement_timeout='30s'")
+            self.db.execute("SET LOCAL statement_timeout='120s'")
             self.db.execute("SET LOCAL lock_timeout='5s'")
             self.db.execute('SELECT pg_advisory_xact_lock(746383430)')
             previous = self.db.execute("SELECT summary,finished_at,id FROM sst_connect.catalog_sync_runs WHERE status='success' ORDER BY finished_at DESC LIMIT 1").fetchone()
@@ -332,17 +370,20 @@ class CatalogStore:
                 changes['added' if bid not in old else 'unchanged' if old[bid][0] == digest else 'changed'] += 1
                 rows.append((bid, payload['name'], Jsonb(payload), digest, payload['sourceObservedAt'], run_id))
             with self.db.cursor() as cursor:
-                cursor.executemany('''INSERT INTO sst_connect.catalog_batches
+                upsert = '''INSERT INTO sst_connect.catalog_batches
                     (batch_id,name,payload,content_hash,source_observed_at,last_seen_run)
                     VALUES(%s,%s,%s,%s,%s,%s)
                     ON CONFLICT(batch_id) DO UPDATE SET name=excluded.name,payload=excluded.payload,
                     content_hash=excluded.content_hash,source_observed_at=excluded.source_observed_at,
                     last_seen_run=excluded.last_seen_run,last_seen_at=now(),
-                    changed_at=CASE WHEN catalog_batches.content_hash<>excluded.content_hash THEN now() ELSE catalog_batches.changed_at END''', rows)
-                if alerts:
+                    changed_at=CASE WHEN catalog_batches.content_hash<>excluded.content_hash THEN now() ELSE catalog_batches.changed_at END'''
+                # Keep publication atomic while bounding each driver batch.
+                for start in range(0,len(rows),200):
+                    cursor.executemany(upsert,rows[start:start+200])
+                for start in range(0,len(alerts),200):
                     cursor.executemany('''INSERT INTO sst_connect.catalog_change_alerts
                         (run_id,batch_id,batch_name,kind,changes) VALUES(%s,%s,%s,%s,%s)
-                        ON CONFLICT (run_id,batch_id) DO NOTHING''', alerts)
+                        ON CONFLICT (run_id,batch_id) DO NOTHING''', alerts[start:start+200])
             summary = {**summary, **changes, 'planSnapshotsStale': stale_plans,
                        'detailSnapshotsStale': stale_details, 'freeContentSnapshotsStale': stale_free_content,
                        'alerts':len(alerts), 'notSeenThisRunPreserved': len(set(old) - set(batches)),

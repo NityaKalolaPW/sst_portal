@@ -32,11 +32,13 @@ async function main(){
  assert.equal(result.headers['cache-control'],'no-store');assert(result.headers['set-cookie']);
  result=await invoke(handler,{method:'POST',url:'/api/auth/google/complete',headers:{origin:config.SST_PUBLIC_APP_ORIGIN,'content-type':'application/x-www-form-urlencoded'},body:{credential:'synthetic credential'}});
  assert.equal(sent.options.headers['content-type'],'application/x-www-form-urlencoded');
+ assert.equal(sent.options.headers['x-sst-request'],'1');
  assert.equal(sent.options.body.toString(),'credential=synthetic+credential');
- result=await invoke(createHandler({config,fetcher:async()=>new Response(JSON.stringify({ok:true}),{status:303,headers:{location:'/?login=complete#updates','set-cookie':'__Host-sst_session=synthetic; Secure; HttpOnly; Path=/'}})}),
+ result=await invoke(createHandler({config,fetcher:async()=>new Response(JSON.stringify({ok:true}),{status:303,headers:{location:'/?login=complete#updates','set-cookie':'__Host-sst_session=synthetic; Secure; HttpOnly; Path=/; SameSite=Lax'}})}),
    {method:'POST',url:'/api/auth/google/complete',headers:{origin:config.SST_PUBLIC_APP_ORIGIN,'content-type':'application/x-www-form-urlencoded'},body:{credential:'synthetic'}});
  assert.equal(result.status,303);assert.equal(result.headers.location,'/?login=complete#updates');assert(result.headers['set-cookie']);
- for(const [method,url] of [['GET','/api/auth/config'],['POST','/api/auth/google/start'],['POST','/api/auth/google'],['POST','/api/issues/read'],['POST','/api/users/access']]){
+ assert.match(result.headers['set-cookie'][0],/SameSite=Lax/);
+ for(const [method,url] of [['GET','/api/auth/config'],['POST','/api/auth/google/start'],['POST','/api/issues/read'],['POST','/api/users/status']]){
    const nested=await invoke(handler,{method,url,body:method==='POST'?{synthetic:true}:undefined});
    assert.equal(nested.status,200);assert.equal(sent.url,config.SST_API_ORIGIN+url);
  }
@@ -51,6 +53,10 @@ async function main(){
  assert.deepEqual(pairedFallback.headers['set-cookie'],pairedCookies);
  assert.equal((await invoke(handler,{method:'POST',body:'x'.repeat(65537)})).status,413);
  assert.equal((await invoke(createHandler({config:{}}))).status,503);
+ assert.equal((await invoke(createHandler({config:{...config,SST_PUBLIC_APP_ORIGIN:undefined}}))).status,503);
+ assert.equal((await invoke(createHandler({config:{...config,SST_PUBLIC_APP_ORIGIN:'https://workspace.example/unexpected'}}))).status,503);
+ assert.equal((await invoke(handler,{method:'POST',url:'/api/issues',headers:{origin:config.SST_PUBLIC_APP_ORIGIN},body:{}})).status,403);
+ assert.equal((await invoke(handler,{method:'POST',url:'/api/auth/google/complete',headers:{origin:config.SST_PUBLIC_APP_ORIGIN,'content-type':'application/json'},body:{}})).status,403);
  assert.equal((await invoke(createHandler({config:{...config,SST_API_ORIGIN:'http://insecure.example'}}))).status,503);
  assert.equal((await invoke(createHandler({config,fetcher:async()=>new Response(null,{status:302,headers:{location:'https://untrusted.example'}})}))).status,502);
  assert.equal((await invoke(createHandler({config,fetcher:async()=>new Response(null,{status:303,headers:{location:'https://untrusted.example'}})}),

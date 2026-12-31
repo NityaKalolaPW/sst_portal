@@ -42,4 +42,6 @@ jobs:
         if: steps.window.outputs.allowed == 'true'
         env:
           SST_CATALOG_DATABASE_URL: ${{ secrets.SST_CATALOG_DATABASE_URL }}
+          SST_SUPABASE_PROJECT_REF: ${{ vars.SST_SUPABASE_PROJECT_REF }}
+          SST_PW_ORG_ID: ${{ vars.SST_PW_ORG_ID }}
         run: python scripts/sync_catalog.py --write-db

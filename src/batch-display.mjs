@@ -43,7 +43,14 @@ export function displayMoney(value, currency) {
   if (!Number.isFinite(number) || number < 0) return 'Not listed';
   const formatted = new Intl.NumberFormat('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}).format(number);
   const code = typeof currency === 'string' ? currency.trim() : '';
-  return !code || code.toUpperCase() === 'INR' ? `₹${formatted}` : `${code} ${formatted}`;
+  if (!code) return `${formatted} (Currency unspecified)`;
+  return code.toUpperCase() === 'INR' ? `₹${formatted}` : `${code} ${formatted}`;
+}
+
+export function testingFlag(value) {
+  if (value === true) return 'Testing batch';
+  if (value === false) return '';
+  return 'Testing flag: unknown';
 }
 
 export function displayDate(value) {

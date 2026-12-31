@@ -1,6 +1,6 @@
 import {filterRecords} from '/search.mjs';
 import {sessionUser} from '/announcements.js';
-import {batchDescriptionSections, displayDate, displayMoney, sourceText, planName, planFeatures, textNotes, metadataParts, conflictingPrice} from '/batch-display.mjs';
+import {batchDescriptionSections, displayDate, displayMoney, sourceText, planName, planFeatures, textNotes, metadataParts, conflictingPrice, testingFlag} from '/batch-display.mjs';
 import '/users.js';
 
 const $ = selector => document.querySelector(selector);
@@ -18,6 +18,9 @@ let batchSearchController;
 let catalogStatusRequest = 0;
 let testSeriesTimer;
 let testSeriesRequest = 0;
+let testSeriesController;
+const catalogFilters = ['exam','class','board','language','mode','category'];
+const sessionEnded = 'Your session has ended. Sign in again with your @pw.live Google account.';
 
 function node(tag, className, value) {
   const el = document.createElement(tag);
@@ -114,6 +117,7 @@ function card(record) {
 }
 
 function render() {
+  $('#directory-retry').hidden = state !== 'unavailable';
   const records = selectedView === 'forms' ? directory.forms : selectedView === 'escalations' ? directory.escalations : [...directory.forms, ...directory.escalations];
   const hits = filterRecords(records, {query: elements.search.value, group: elements.group.value, filledBy: elements.fill.value});
   $('#result-count').textContent = state === 'available' ? `${hits.length} ${hits.length === 1 ? 'result' : 'results'}` : '';
@@ -124,21 +128,31 @@ function render() {
     elements.results.append(...hits.map(card));
   } else {
     const messages = {
-      loading: ['Loading directory…', 'Reading the local source snapshot.'],
-      not_imported: ['Directory not available yet', 'No source records have been loaded in this preview.'],
-      unavailable: ['Directory could not be loaded', 'Please check the local preview and reload the page.'],
+      loading: ['Loading directory…'],
+      not_imported: ['Directory not available yet', 'Support forms and escalation contacts have not been imported yet.'],
+      unavailable: ['Directory could not be loaded', 'Try loading the directory again.'],
       available: ['No matching results', 'Try a different search term or clear the filters.'],
-      sign_in_required: ['Your internal directory', 'Sign in above with your PW account to view forms and escalation contacts.']
+      sign_in_required: ['Your internal directory', sessionEnded]
     };
     const [title, description] = messages[state] || messages.unavailable;
     const empty = node('div', 'empty');
-    empty.append(node('div', 'empty-icon', '⌕'), node('h3', '', title), node('p', '', description));
+    empty.append(node('div', 'empty-icon', '⌕'), node('h3', '', title));
+    if (description) empty.append(node('p', '', description));
     elements.results.append(empty);
   }
 }
 
 function navigate() {
   const route = location.hash.slice(1);
+  if (selectedView === 'batches' && route !== 'batches') {
+    clearTimeout(batchSearchTimer);
+    batchSearchController?.abort();
+    batchRequest++;
+  }
+  if (selectedView === 'test-series' && route !== 'test-series') {
+    clearTimeout(testSeriesTimer);
+    testSeriesController?.abort();
+  }
   selectedView = ['all', 'forms', 'escalations', 'updates', 'users', 'batches', 'test-series'].includes(route) ? route : 'updates';
   $('#home-quick').hidden = selectedView !== 'updates';
   $('#directory-view').hidden = ['updates','users','batches','test-series'].includes(selectedView);
@@ -172,29 +186,47 @@ elements.fill.addEventListener('change', render);
 $('#clear').addEventListener('click', () => { elements.search.value = ''; elements.group.value = ''; elements.fill.value = ''; render(); elements.search.focus(); });
 $('#close-details').addEventListener('click', () => elements.dialog.close());
 elements.dialog.addEventListener('close', () => opener?.focus());
-document.addEventListener('keydown', event => { if (event.key === '/' && !['updates','users'].includes(selectedView) && !elements.dialog.open && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { event.preventDefault(); elements.search.focus(); } });
+document.addEventListener('keydown', event => {
+  const active = document.activeElement;
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || elements.dialog.open ||
+      active?.isContentEditable || ['INPUT','SELECT','TEXTAREA'].includes(active?.tagName)) return;
+  const search = {batches:'#batch-search','test-series':'#test-series-search',
+    all:'#search',forms:'#search',escalations:'#search'}[selectedView];
+  if (search) {
+    event.preventDefault();
+    $(search).focus();
+  }
+});
 window.addEventListener('hashchange', navigate);
 navigate();
 
 async function loadTestSeries() {
   clearTimeout(testSeriesTimer);
   if (!sessionUser || selectedView !== 'test-series') return;
+  testSeriesController?.abort();
+  const controller = new AbortController();
+  testSeriesController = controller;
   const request = ++testSeriesRequest;
   const results = $('#test-series-results');
   const status = $('#test-series-status');
   const query = $('#test-series-search').value.trim();
+  $('#test-series-retry').hidden = true;
   results.replaceChildren();
   status.textContent = 'Loading test series…';
   try {
-    const response = await fetch('/api/test-series?' + new URLSearchParams({q: query}), {cache:'no-store'});
+    const response = await fetch('/api/test-series?' + new URLSearchParams({q: query}), {cache:'no-store',signal:controller.signal});
+    if (controller.signal.aborted || request !== testSeriesRequest) return;
+    if (response.status === 401) { status.textContent = sessionEnded; return; }
     if (!response.ok) throw new Error('Unavailable');
     const data = await response.json();
     if (request !== testSeriesRequest || selectedView !== 'test-series' || !sessionUser) return;
     if (!Array.isArray(data.items)) throw new Error('Invalid response');
-    status.textContent = !data.observedAt ? 'Test series will appear after the first successful collection.'
+    status.textContent = data.state === 'unavailable' ? 'Test series source unavailable. Please try again.'
+      : !data.observedAt ? 'Test series will appear after the first successful collection.'
       : data.items.length ? data.items.length.toLocaleString() + ' results · Source checked ' + observed(data.observedAt)
       : 'No matching test series or resources.';
     if (data.stale) status.textContent += ' Latest refresh failed. Showing the last successful collection.';
+    $('#test-series-retry').hidden = data.state !== 'unavailable';
     const isPass = item => item.kind === 'pass' || Boolean(item.key);
     const passes = data.items.filter(isPass);
     const detailsByUrl = data.pageDetails || {};
@@ -214,8 +246,10 @@ async function loadTestSeries() {
       results.append(section);
     }
   } catch {
-    if (request === testSeriesRequest && selectedView === 'test-series' && sessionUser)
+    if (!controller.signal.aborted && request === testSeriesRequest && selectedView === 'test-series' && sessionUser) {
       status.textContent = 'Test series could not be loaded. Please try again.';
+      $('#test-series-retry').hidden = false;
+    }
   }
 }
 
@@ -285,8 +319,8 @@ function testSeriesCard(item, sourceDetails) {
   }
   const price = item.postDiscountPrice ?? item.price;
   if (price != null) {
-    const amount = node('p', 'batch-fee', displayMoney(price, 'INR'));
-    if (item.price > price) amount.append(node('del', 'muted small', displayMoney(item.price, 'INR')));
+    const amount = node('p', 'batch-fee', displayMoney(price, item.currency));
+    if (item.price > price) amount.append(node('del', 'muted small', displayMoney(item.price, item.currency)));
     if (item.price > price && item.discountPercent > 0)
       amount.append(node('span', 'test-series-discount', item.discountPercent + '% off'));
     card.append(amount);
@@ -319,10 +353,12 @@ $('#test-series-form').addEventListener('submit', event => {
 });
 $('#test-series-search').addEventListener('input', () => {
   clearTimeout(testSeriesTimer);
+  testSeriesController?.abort();
   testSeriesRequest++;
   $('#test-series-results').replaceChildren();
   if (sessionUser) testSeriesTimer = setTimeout(loadTestSeries, 350);
 });
+$('#test-series-retry').addEventListener('click',loadTestSeries);
 
 async function loadBatches() {
   clearTimeout(batchSearchTimer);
@@ -330,35 +366,49 @@ async function loadBatches() {
   const controller = new AbortController();
   batchSearchController = controller;
   const request = ++batchRequest;
+  $('#batch-retry').hidden = true;
   $('#batch-status').textContent = 'Loading active batches…';
   $('#batch-results').replaceChildren();
   const params = new URLSearchParams({q: $('#batch-search').value.trim(), offset: String(batchOffset)});
+  for (const key of catalogFilters) {
+    const value = $(`#batch-filter-${key}`).value.trim();
+    if (value) params.set(key,value);
+  }
   try {
     const response = await fetch(`/api/batches?${params}`, {cache: 'no-store', signal: controller.signal});
     if (request !== batchRequest) return;
-    if (response.status === 401) { $('#batch-status').textContent = 'Sign in with your PW account to view batches.'; return; }
+    if (response.status === 401) { $('#batch-status').textContent = sessionEnded; return; }
+    if (response.status === 400) { $('#batch-status').textContent = 'This search or filter is unsupported. Check the values and retry.'; return; }
     if (!response.ok) throw new Error('Unavailable');
     const data = await response.json();
     if (request !== batchRequest) return;
     if (!Array.isArray(data.items) || !Number.isInteger(data.total)) throw new Error('Invalid response');
-    $('#batch-status').textContent = data.total ? `${data.total.toLocaleString()} active public-catalog batches` : $('#batch-search').value.trim() ? 'No matching batches. Try another name or ID.' : 'No synced batches are available yet. The catalog will appear after a successful sync.';
+    $('#batch-status').textContent = data.state === 'unavailable' ? 'Batch source unavailable. Please try again.'
+      : data.state === 'loading' ? 'The first catalog sync is in progress.'
+      : data.total ? `${data.total.toLocaleString()} public catalog batches`
+      : data.hasSnapshot === false ? 'No catalog snapshot has been imported yet.'
+      : 'No matching batches. Try another name, batch code or filter.';
+    $('#batch-retry').hidden = data.state !== 'unavailable';
     $('#batch-page').textContent = data.total ? `Showing ${batchOffset + 1}–${Math.min(batchOffset + data.items.length, data.total)} of ${data.total}` : '';
     $('#batch-prev').hidden = batchOffset === 0;
     $('#batch-next').hidden = batchOffset + batchPageSize >= data.total;
     const cards = data.items.map(batch => {
       const article = node('article', 'batch-card');
       article.append(node('h2', '', batch.name));
+      const flag = testingFlag(batch.isTestingBatch);
+      if (flag) article.append(tag(flag));
       const metadata = metadataParts(batch);
       article.append(node('p', 'batch-meta', metadata.join(' · ') || 'Batch details are limited in the public catalog.'));
+      batchIdentity(article,batch);
       const fee = batch.fee || {};
       article.append(node('p', 'batch-fee', `Batch fee: ${displayMoney(fee.total, fee.currency)}`));
-      article.append(node('p', 'muted small', `Starts: ${displayDate(batch.startDate)} ? Ends: ${displayDate(batch.endDate)}`));
+      article.append(node('p', 'muted small', `Starts: ${displayDate(batch.startDate)} · Ends: ${displayDate(batch.endDate)}`));
       article.append(node('p', 'muted small', `Registration ends: ${displayDate(batch.registrationEndDate)}`));
       const categories = Array.isArray(batch.categories) ? batch.categories : [];
       const reference = node('details', 'batch-reference');
       reference.append(node('summary', '', 'Source and batch ID'), node('p', 'muted small', `Batch ID: ${batch.batchId}`));
       if (categories.length) reference.append(node('p', 'muted small', `Source categories: ${categories.join(', ')}`));
-      if (batch.sourceUrl) reference.append(external('View source record ?', batch.sourceUrl));
+      if (batch.sourceUrl) reference.append(external('View source record ↗', batch.sourceUrl));
       if (batch.sourceObservedAt) reference.append(node('p', 'muted small', `Catalog snapshot ${observed(batch.sourceObservedAt)}`));
       article.append(reference);
       const details = node('details', 'batch-plan-details');
@@ -366,15 +416,19 @@ async function loadBatches() {
       const content = node('div', 'batch-plan-content');
       details.append(content);
       let loaded = false;
-      details.addEventListener('toggle', async () => {
-        if (!details.open || loaded) return;
-        loaded = true;
+      let pending;
+      async function loadDetails() {
+        if (!details.open || loaded || pending || controller.signal.aborted || request !== batchRequest) return;
+        const detailController = new AbortController();
+        pending = detailController;
+        const abort = () => detailController.abort();
+        controller.signal.addEventListener('abort', abort, {once:true});
         content.textContent = 'Loading plan details…';
         try {
-          const response = await fetch(`/api/batches/detail?id=${encodeURIComponent(batch.batchId)}`, {cache:'no-store'});
+          const response = await fetch(`/api/batches/detail?id=${encodeURIComponent(batch.batchId)}`, {cache:'no-store',signal:detailController.signal});
           if (!response.ok) throw new Error('Details unavailable');
           const item = await response.json();
-          if (request !== batchRequest || !sessionUser) return;
+          if (detailController.signal.aborted || request !== batchRequest || !sessionUser) return;
           content.replaceChildren();
           const section = (title, open = false) => {
             const wrapper = node('details', 'batch-section');
@@ -389,6 +443,9 @@ async function loadBatches() {
           const detail = item.detailSnapshot;
           if (detail?.status === 'stale') moreBody.append(node('p', 'batch-warning', 'Batch details are from an earlier sync; the latest refresh failed.'));
           const source = detail?.data || item;
+          const currentFlag = testingFlag(Object.hasOwn(item,'isTestingBatch') ? item.isTestingBatch : batch.isTestingBatch);
+          if (currentFlag) moreBody.append(tag(currentFlag));
+          batchIdentity(moreBody, {...batch,...item});
           const descriptions = batchDescriptionSections(detail?.sections?.descriptionBlocks,
             [source.shortDescription || item.shortDescription, source.description || item.description]);
           const sectionSubjects = Array.isArray(detail?.sections?.subjects) ? detail.sections.subjects : [];
@@ -430,7 +487,7 @@ async function loadBatches() {
             const parts = [['day','Day'],['days','Days'],['startTime','Starts'],['endTime','Ends'],['startDate','Start date'],['endDate','End date'],['timezone','Time zone'],['description','Details']]
               .filter(([key]) => entry[key] !== null && entry[key] !== undefined && entry[key] !== '')
               .map(([key,label]) => `${label}: ${typeof entry[key] === 'string' && /^\d{4}-\d{2}-\d{2}/.test(entry[key]) ? displayDate(entry[key]) : String(entry[key])}`);
-            if (parts.length) { scheduleBody.append(node('p','',`${subject.name || 'Subject'} ? ${parts.join(' ? ')}`)); scheduleCount++; }
+            if (parts.length) { scheduleBody.append(node('p','',`${subject.name || 'Subject'} · ${parts.join(' · ')}`)); scheduleCount++; }
           }
           if (!scheduleCount) scheduleBody.append(node('p','muted small','Subject lecture counts and a class-by-class timetable were not included in this snapshot.'));
           const teacherKeys = new Set();
@@ -481,7 +538,7 @@ async function loadBatches() {
                 for (const [flag,label] of [[true,'Included'],[false,'Not included'],[null,'Inclusion not specified']]) {
                   const entries=features.filter(feature=>feature.included===flag); if (!entries.length) continue;
                   featureDetails.append(node('h4','',label)); const list=node('ul','plan-feature-list');
-                  for (const feature of entries) list.append(node('li','',feature.description ? `${feature.label} ? ${feature.description}` : feature.label));
+                  for (const feature of entries) list.append(node('li','',feature.description ? `${feature.label} — ${feature.description}` : feature.label));
                   featureDetails.append(list);
                 }
                 card.append(featureDetails);
@@ -495,8 +552,25 @@ async function loadBatches() {
               if (descriptions.length) { const more=node('details','plan-notes'); more.append(node('summary','','Source feature descriptions')); for (const entry of descriptions) more.append(node('p','',`${sourceText(entry.displayName)}: ${sourceText(entry.description)}`)); featuresBody.append(more); }
             }
           }
+          loaded = true;
         } catch {
-          if (request === batchRequest) { content.textContent = 'Plan details could not be loaded. Close and reopen to retry.'; loaded = false; }
+          if (!detailController.signal.aborted && request === batchRequest) {
+            const retry = node('button','secondary-button','Retry loading plan details');
+            retry.type = 'button';
+            retry.addEventListener('click',loadDetails);
+            content.replaceChildren(node('p','muted small','Plan details could not be loaded.'),retry);
+          }
+        } finally {
+          controller.signal.removeEventListener('abort',abort);
+          if (pending === detailController) pending = null;
+        }
+      }
+      details.addEventListener('toggle', () => {
+        if (details.open) return loadDetails();
+        if (pending) {
+          pending.abort();
+          pending = null;
+          content.replaceChildren();
         }
       });
       article.append(details);
@@ -504,7 +578,15 @@ async function loadBatches() {
     });
     $('#batch-results').replaceChildren(...cards);
   } catch {
-    if (request === batchRequest && !controller.signal.aborted) $('#batch-status').textContent = 'Batch catalog could not be loaded. Please try again.';
+    if (request === batchRequest && !controller.signal.aborted) {
+      $('#batch-status').textContent = 'Batch source unavailable. Please try again.';
+      $('#batch-retry').hidden = false;
+    }
+  }
+}
+function batchIdentity(target,batch) {
+  for (const [label,value] of [['Batch code',batch.batchCode],['Type',batch.type],['Source status',batch.status]]) {
+    if (value) target.append(node('p','muted small',label + ': ' + value));
   }
 }
 async function loadCatalogStatus() {
@@ -538,6 +620,9 @@ async function loadCatalogStatus() {
   }
 }
 $('#batch-search-button').addEventListener('click', () => { batchOffset = 0; loadBatches(); });
+$('#batch-retry').addEventListener('click',loadBatches);
+$('#batch-filters').addEventListener('submit', event => { event.preventDefault(); batchOffset = 0; loadBatches(); });
+$('#batch-clear-filters').addEventListener('click', () => { $('#batch-filters').reset(); batchOffset = 0; loadBatches(); });
 $('#batch-search').addEventListener('input', event => {
   clearTimeout(batchSearchTimer);
   batchRequest += 1;
@@ -556,6 +641,7 @@ $('#batch-search').addEventListener('compositionend', () => {
 window.addEventListener('sst:open-batch', event => {
   if (!sessionUser || typeof event.detail !== 'string' || !/^[0-9a-f]{24}$/.test(event.detail)) return;
   $('#batch-search').value = event.detail;
+  $('#batch-filters').reset();
   batchOffset = 0;
   if (location.hash === '#batches') loadBatches();
   else location.hash = '#batches';
@@ -579,8 +665,10 @@ try {
 } catch { if(generation!==directoryGeneration)return;state = 'unavailable'; }
 navigate();
 }
+$('#directory-retry').addEventListener('click',loadDirectory);
 window.addEventListener('sst:session',()=>{
   clearTimeout(testSeriesTimer);
+  testSeriesController?.abort();
   testSeriesRequest++;
   $('#test-series-results').replaceChildren();
   $('#test-series-status').textContent = '';

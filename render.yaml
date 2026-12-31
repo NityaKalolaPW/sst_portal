@@ -13,10 +13,6 @@ services:
         sync: false
       - key: SST_PROXY_SECRET
         sync: false
-      - key: BOOTSTRAP_ADMIN_TOKEN
-        sync: false
-      - key: BOOTSTRAP_ADMIN_NAME
-        value: Workspace admin
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_ADMIN_EMAILS

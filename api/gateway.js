@@ -16,23 +16,27 @@ function createHandler({config = process.env, fetcher = fetch} = {}) {
     } catch { return reply(503, 'API connection is not configured'); }
     let appOrigin;
     try {
-      appOrigin = new URL(config.SST_PUBLIC_APP_ORIGIN || 'https://sst-connect-ten.vercel.app');
+      appOrigin = new URL(config.SST_PUBLIC_APP_ORIGIN);
       if (appOrigin.protocol !== 'https:' || appOrigin.username || appOrigin.password || appOrigin.pathname !== '/' || appOrigin.search || appOrigin.hash) throw new Error();
     } catch { return reply(503, 'Workspace origin is not configured'); }
     if (!['GET', 'POST'].includes(req.method)) return reply(405, 'Method not supported');
     if (typeof req.url !== 'string' || !req.url.startsWith('/api/')) return reply(400, 'Invalid API path');
     const url = new URL(req.url, 'https://workspace.invalid');
     if (!url.pathname.startsWith('/api/')) return reply(400, 'Invalid API path');
+    const contentType = req.headers['content-type'];
+    const browserCallback = req.method === 'POST' && url.pathname === '/api/auth/google/complete'
+      && typeof contentType === 'string'
+      && contentType.split(';')[0].trim().toLowerCase() === 'application/x-www-form-urlencoded';
     if (req.method === 'POST' && req.headers.origin !== appOrigin.origin) return reply(403, 'Same-origin application request required');
+    if (req.method === 'POST' && !browserCallback && req.headers['x-sst-request'] !== '1')
+      return reply(403, 'Same-origin application request required');
     const target = new URL(url.pathname + url.search, origin.origin);
     const headers = {'X-SST-Proxy-Secret': config.SST_PROXY_SECRET};
     for (const key of ['cookie', 'content-type', 'origin', 'x-sst-request']) {
       if (typeof req.headers[key] === 'string') headers[key] = req.headers[key];
     }
-    if (req.method === 'POST') {
-      // Vercel proxies may omit browser-supplied custom headers. After checking
-      // the fixed production origin above, set the backend's same-origin marker.
-      headers.origin = appOrigin.origin;
+    if (browserCallback) {
+      // Native top-level forms cannot set a custom request header.
       headers['x-sst-request'] = '1';
     }
     let body;
@@ -71,6 +75,8 @@ function createHandler({config = process.env, fetcher = fetch} = {}) {
       res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      const requestId = upstream.headers.get('x-request-id');
+      if (requestId && /^[a-f0-9]{32}$/.test(requestId)) res.setHeader('X-Request-Id', requestId);
       if (upstream.status === 303) res.setHeader('Location', upstream.headers.get('location'));
       let cookies = typeof upstream.headers.getSetCookie === 'function' ? upstream.headers.getSetCookie() : [];
       // Some fetch implementations expose getSetCookie() but return an empty

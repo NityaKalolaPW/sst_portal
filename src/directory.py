@@ -178,3 +178,42 @@ def build_directory(snapshots):
     review = {'forms': form_review, 'escalations': escalation_review, 'notes': notes,
               'responses': review_responses(snapshots['ecommerceCells'], observed)}
     return directory, review
+def public_directory(data):
+    """Project the same published fields for hosted and loopback readers."""
+    def fields(obj, keys):
+        if not isinstance(obj, dict):
+            return {}
+        return {key:obj[key] for key in keys if key in obj and type(obj[key]) in (str,int,bool,type(None))}
+
+    result = {'schemaVersion':1, 'state':'not_imported', 'observedAt':None, 'forms':[], 'escalations':[]}
+    if data is None or isinstance(data,dict) and data.get('state') == 'not_imported':
+        return result
+    if isinstance(data,dict) and data.get('state') == 'unavailable':
+        return {**result,'state':'unavailable'}
+    if not isinstance(data,dict) or any(not isinstance(data.get(group),list) for group in ('forms','escalations')):
+        raise RuntimeError('Invalid directory snapshot')
+    result.update(state='available', **fields(data, ('observedAt',)))
+    for group in ('forms','escalations'):
+        for record in data[group]:
+            if not isinstance(record,dict) or record.get('status') != 'source_consistent':
+                continue
+            entry = fields(record, ('id','kind','name','group','status'))
+            entry['source'] = fields(record.get('source'), ('url','spreadsheetId','tab','row','observedAt','modifiedAt','effectiveAt'))
+            if group == 'forms':
+                entry.update(fields(record, ('filledBy','purpose','url','destinationAccess')))
+                entry['tracker'] = fields(record.get('tracker'), ('title','url')) or None
+            else:
+                entry['contacts'] = []
+                contacts = record.get('contacts')
+                for contact in contacts if isinstance(contacts,list) else []:
+                    if not isinstance(contact,dict) or not isinstance(contact.get('role'),str):
+                        continue
+                    value = contact.get('value')
+                    clean = fields(value, ('text',))
+                    if isinstance(value,dict) and isinstance(value.get('emails'),list):
+                        clean['emails'] = [email for email in value['emails'] if isinstance(email,str)]
+                    entry['contacts'].append({'role':contact['role'], 'value':clean or None})
+                notes = record.get('notes')
+                entry['notes'] = [note for note in notes if isinstance(note,str)] if isinstance(notes,list) else []
+            result[group].append(entry)
+    return result

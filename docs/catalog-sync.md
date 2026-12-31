@@ -17,7 +17,7 @@ python scripts/sync_catalog.py --validate-only local/crawler-catalog/full-export
 python scripts/sync_catalog.py --write-db
 ```
 
-Database secret: use the dedicated `sst_connect_runtime` connection for project `hrzdnklcqcbygsvugowk`; never the DRIP application login or a postgres/admin DSN. TLS uses the bundled Supabase CA and verify-full. The initial migration is separate from job startup: `deployment/supabase/catalog_sync.sql`. Do not rerun an applied migration.
+Set `SST_SUPABASE_PROJECT_REF` and `SST_PW_ORG_ID` to the approved project and organization IDs. Use the dedicated `sst_connect_runtime` connection in `SST_CATALOG_DATABASE_URL`. TLS uses the bundled Supabase CA and verify-full. The initial migration is separate from job startup: `deployment/supabase/catalog_sync.sql`. Do not rerun an applied migration.
 
 Migration `sst_connect_public_catalog_sync` was applied on 24 December 2026. The two new tables have RLS; browser roles have no access and the SST backend role has no DRIP table grants. An insert/upsert probe under the SST role succeeded and was rolled back; both new tables remained empty. The existing 3,127-batch snapshot passed the new validator. This does not establish a completed scheduled production crawl or a runtime-credential connection test.
 
@@ -49,3 +49,7 @@ The scheduler uses the existing GitHub repository; the frontend/backend remain o
 Advisors reported informational unused-index notices for the new indexes (expected before the first real run); retain the foreign-key/status lookup indexes. Other findings refer to existing objects and are outside this change. [Unused-index advisor reference](https://supabase.com/docs/guides/database/database-linter?lint=0005_unused_index).
 
 References: [GitHub scheduled workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule), [Supabase RLS](https://supabase.com/docs/guides/database/postgres/row-level-security).
+
+## Production hardening migration
+
+Apply the reviewed additive SST migration before deploying the matching crawler and API. It indexes a generated search document and backfills successful Test Series observations into separate SST tables. Browser queries read the latest eligible snapshot after its parent run succeeds. Older run summaries remain available to operators for review.

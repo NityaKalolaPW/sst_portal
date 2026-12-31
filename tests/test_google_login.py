@@ -49,9 +49,11 @@ class GoogleIdentityTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(AccessError):
                 self.auth(claims(**change)).identity('synthetic-credential-token')
 
-    def test_verified_pw_email_does_not_depend_on_optional_hosted_domain_claim(self):
-        identity = self.auth(claims(hd=None)).identity('synthetic-credential-token')
-        self.assertEqual(identity['email'], 'agent@pw.live')
+    def test_missing_hosted_domain_fails_closed(self):
+        from deployment.google_login import GoogleDomainDenied
+        for domain in (None, '', 'other.example'):
+            with self.subTest(domain=domain), self.assertRaises(GoogleDomainDenied):
+                self.auth(claims(hd=domain)).identity('synthetic-credential-token')
 
     def test_missing_or_null_email_is_rejected_without_crashing(self):
         missing = claims()
@@ -83,15 +85,22 @@ class GoogleIdentityTests(unittest.TestCase):
             with self.subTest(client=client, admins=admins), self.assertRaises(ValueError):
                 GoogleLogin(client, admins)
 
-    def test_partial_render_configuration_returns_actionable_json(self):
-        env = {'PUBLIC_APP_ORIGIN': 'https://synthetic.example', 'SST_PROXY_SECRET': 'synthetic-gateway-secret-32-characters',
-               'DATABASE_URL': 'synthetic-not-a-real-database', 'GOOGLE_CLIENT_ID': CLIENT, 'GOOGLE_ADMIN_EMAILS': ''}
-        response = {}
-        with patch.dict('os.environ', env, clear=True), patch.object(backend, '_application', None):
-            body = b''.join(backend.application({}, lambda status, headers: response.update(status=status)))
-        self.assertTrue(response['status'].startswith('503'))
-        self.assertIn('GOOGLE_ADMIN_EMAILS', json.loads(body)['error'])
-        self.assertNotIn(env['DATABASE_URL'], str(body))
+    def test_invalid_or_missing_render_google_config_returns_sanitized_503(self):
+        env = {'PUBLIC_APP_ORIGIN':'https://synthetic.example', 'SST_PROXY_SECRET':'synthetic-gateway-secret-32-characters',
+               'DATABASE_URL':'synthetic-not-a-real-database', 'GOOGLE_CLIENT_ID':CLIENT, 'GOOGLE_ADMIN_EMAILS':'owner@pw.live'}
+        for key in ('GOOGLE_CLIENT_ID','GOOGLE_ADMIN_EMAILS'):
+            for value in (None,'invalid'):
+                configured = env.copy()
+                if value is None:
+                    configured.pop(key)
+                else:
+                    configured[key] = value
+                response = {}
+                with self.subTest(key=key,value=value), patch.dict('os.environ',configured,clear=True),                      patch.object(backend,'_application',None), patch('deployment.postgres_store.PostgresStore') as store:
+                    body = b''.join(backend.application({},lambda status,headers: response.update(status=status)))
+                    store.assert_not_called()
+                self.assertTrue(response['status'].startswith('503'))
+                self.assertEqual(json.loads(body),{'error':'Workspace service is temporarily unavailable. Please retry.'})
 
 
 class SyntheticGoogleStore(AnnouncementStore):
@@ -124,6 +133,9 @@ class SyntheticGoogleStore(AnnouncementStore):
 
     def discard_google_login(self, binding):
         self.flows.pop(digest(binding), None)
+
+    def audit_google_denied(self):
+        self.denied = getattr(self,'denied',0) + 1
 
     def directory(self):
         return {'forms': [], 'escalations': []}
@@ -167,16 +179,26 @@ class GoogleTransportTests(unittest.TestCase):
         return self.request(path, fields, cookie, CONTENT_TYPE='application/x-www-form-urlencoded',
                             CONTENT_LENGTH=str(len(body)), **{'wsgi.input': BytesIO(body)})
 
+    def complete(self, cookie='', fields=None):
+        return self.form_request('/api/auth/google/complete', fields or {'credential':'synthetic-credential-token'},cookie)
+
+    @staticmethod
+    def session_cookie(headers):
+        return next(value.split(';')[0] for key,value in headers if key == 'Set-Cookie' and value.startswith('__Host-sst_session='))
+
     def test_success_sets_session_and_one_time_browser_challenge(self):
         cookie = self.begin()
-        status, headers, result = self.request('/api/auth/google', {'credential': 'synthetic-credential-token', 'role': 'admin'}, cookie)
-        self.assertEqual(status, 200)
-        self.assertEqual(result['user']['role'], 'agent')
-        self.assertEqual(len([value for key, value in headers if key == 'Set-Cookie']), 1)
-        self.assertIn('SameSite=None', next(value for key, value in headers if key == 'Set-Cookie'))
-        session = next(value.split(';')[0] for key, value in headers if key == 'Set-Cookie' and value.startswith('__Host-sst_session='))
-        self.assertEqual(self.request('/api/directory', cookie=session)[0], 200)
-        self.assertEqual(self.request('/api/auth/google', {'credential': 'synthetic-credential-token'}, cookie)[0], 401)
+        status, headers, result = self.complete(cookie)
+        self.assertEqual(status,303)
+        self.assertTrue(result['ok'])
+        session = self.session_cookie(headers)
+        for flag in ('HttpOnly','Secure','SameSite=Lax','Path=/'):
+            self.assertIn(flag, next(value for key,value in headers if key == 'Set-Cookie'))
+        self.assertEqual(self.request('/api/session',cookie=session)[2]['user']['role'],'agent')
+        self.assertEqual(self.request('/api/directory',cookie=session)[0],200)
+        self.assertIn(('Location','/?error=SignInFailed'),self.complete(cookie)[1])
+        self.assertEqual(self.request('/api/auth/google',{'credential':'synthetic-credential-token'},cookie)[0],404)
+        self.assertEqual(self.request('/api/auth/google/complete',{'credential':'synthetic-credential-token'},cookie)[0],415)
 
     def test_top_level_completion_sets_cookie_and_redirects_same_origin(self):
         status, headers, result = self.form_request('/api/auth/google/complete',
@@ -199,44 +221,39 @@ class GoogleTransportTests(unittest.TestCase):
         self.assertEqual(self.store.flows, {})
 
     def test_nonce_expiry_wrong_browser_and_domain_fail_closed(self):
-        cookie = self.begin()
-        payload = {'credential': 'synthetic-credential-token'}
-        self.assertEqual(self.request('/api/auth/google', payload)[0], 401)
+        self.assertIn(('Location','/?error=SignInFailed'),self.complete()[1])
         self.verified = claims(nonce='different-synthetic-browser-nonce')
-        self.assertEqual(self.request('/api/auth/google', payload, cookie)[0], 401)
-        self.verified = claims(email='outsider@gmail.com', hd=None)
-        self.assertEqual(self.request('/api/auth/google', payload, cookie)[0], 401)
+        self.assertIn(('Location','/?error=SignInFailed'),self.complete(self.begin())[1])
+        self.verified = claims(email='outsider@gmail.com',hd=None)
+        self.assertIn(('Location','/?error=DomainNotAllowed'),self.complete(self.begin())[1])
         self.verified = claims()
-        key = digest(cookie.split('=', 1)[1])
-        self.store.flows[key] = (NONCE, 0)
-        self.assertEqual(self.request('/api/auth/google', payload, cookie)[0], 401)
-        self.assertEqual(len(self.store.users()), 0)
+        cookie = self.begin()
+        self.store.flows[digest(cookie.split('=',1)[1])] = (NONCE,0)
+        self.assertIn(('Location','/?error=SignInFailed'),self.complete(cookie)[1])
+        self.assertEqual(self.store.users(),[])
 
     def test_non_pw_email_is_rejected_before_user_identity_or_session_is_created(self):
-        for email, verified in (('outsider@gmail.com', True), ('user@pw.live.evil.com', True),
-                                ('user@fake-pw.live', True), ('agent@pw.live', False)):
+        for email, verified in (('outsider@gmail.com',True),('user@pw.live.evil.com',True),
+                                ('user@fake-pw.live',True),('agent@pw.live',False)):
             with self.subTest(email=email):
-                self.verified = claims(email=email, email_verified=verified)
-                cookie = self.begin()
-                status, headers, _ = self.request('/api/auth/google', {'credential': 'synthetic-credential-token'}, cookie)
-                self.assertEqual(status, 401)
-                self.assertEqual(self.store.users(), [])
-                self.assertEqual(self.store.identities, {})
-                self.assertFalse(any(name == 'Set-Cookie' and value.startswith('__Host-sst_session=')
-                                     for name, value in headers))
+                self.verified = claims(email=email,email_verified=verified)
+                status,headers,result=self.complete(self.begin())
+                self.assertEqual(status,303)
+                self.assertFalse(result['ok'])
+                self.assertIn(('Location','/?error=DomainNotAllowed'),headers)
+                self.assertEqual(self.store.identities,{})
+                self.assertFalse(any(key=='Set-Cookie' and value.startswith('__Host-sst_session=') for key,value in headers))
+        self.assertEqual(self.store.users(),[])
+        self.assertEqual(self.store.denied,4)
 
-    def test_google_only_mode_rejects_invite_sessions_and_access_links(self):
-        status, headers, _ = self.request('/api/access', {'token': 'synthetic-invite-token'})
-        self.assertEqual(status, 403)
-        self.assertFalse(any(name == 'Set-Cookie' for name, _ in headers))
-        self.verified = claims(email='owner@pw.live')
-        binding = self.begin()
-        status, headers, user = self.request('/api/auth/google', {'credential': 'synthetic-credential-token'}, binding)
-        self.assertEqual(status, 200)
-        session = next(value.split(';')[0] for key, value in headers if key == 'Set-Cookie' and value.startswith('__Host-sst_session='))
-        status, _, _ = self.request('/api/users/access', {'name': 'Unlinked agent'}, session)
-        self.assertEqual(status, 403)
-        self.assertEqual(len(self.store.users()), 1)
+    def test_google_only_mode_removes_invite_routes(self):
+        status,headers,_ = self.request('/api/access',{'token':'synthetic-invite-token'})
+        self.assertEqual(status,404)
+        self.assertFalse(any(key=='Set-Cookie' for key,_ in headers))
+        self.verified=claims(email='owner@pw.live')
+        session=self.session_cookie(self.complete(self.begin())[1])
+        self.assertEqual(self.request('/api/users/access',{'name':'Unlinked agent'},session)[0],404)
+        self.assertEqual(len(self.store.users()),1)
 
     def test_session_endpoint_reports_cookie_presence_without_returning_cookie(self):
         _, _, result = self.request('/api/session', cookie='__Host-sst_session=synthetic-session-token')
@@ -247,13 +264,12 @@ class GoogleTransportTests(unittest.TestCase):
 
     def test_explicit_admin_repeat_login_and_disabled_account(self):
         self.verified = claims(email='owner@pw.live')
-        payload = {'credential': 'synthetic-credential-token'}
-        first = self.request('/api/auth/google', payload, self.begin())[2]['user']
-        second = self.request('/api/auth/google', payload, self.begin())[2]['user']
-        self.assertEqual(first['role'], 'admin')
-        self.assertEqual(first['id'], second['id'])
+        first = self.request('/api/session',cookie=self.session_cookie(self.complete(self.begin())[1]))[2]['user']
+        second = self.request('/api/session',cookie=self.session_cookie(self.complete(self.begin())[1]))[2]['user']
+        self.assertEqual(first['role'],'admin')
+        self.assertEqual(first['id'],second['id'])
         self.store.disabled.add('synthetic-google-sub')
-        self.assertEqual(self.request('/api/auth/google', payload, self.begin())[0], 401)
+        self.assertIn(('Location','/?error=SignInFailed'),self.complete(self.begin())[1])
 
     def test_same_origin_proxy_boundary_and_disabled_configuration(self):
         self.assertEqual(self.request('/api/auth/google/start', {}, HTTP_ORIGIN='https://attacker.example')[0], 403)

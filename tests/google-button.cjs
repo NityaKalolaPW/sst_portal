@@ -51,7 +51,7 @@ const vm = require('node:vm');
   assert.match(document.querySelector('#signin-status').textContent,/Finishing Google sign-in/);
   assert.equal(timers.size,0);
   const recovery=context.triggerRecovery();
-  const recoveryTimer=[...timers.values()].find(t=>t.delay===1000);
+  const recoveryTimer=[...timers.values()].find(t=>t.delay===250);
   assert.ok(recoveryTimer);
   sessionUser={id:1,name:'Synthetic Agent',role:'agent'};
   recoveryTimer.callback();

@@ -42,7 +42,7 @@ python -m unittest discover -s tests -v
 python scripts/check.py
 ```
 
-Node 20.20.0 was used for JavaScript verification; Node is not required to run the app. No build/bundler is needed. Tests use synthetic inline fixtures without calling source systems. See [verification](docs/verification.md), including the outstanding browser check.
+CI verifies JavaScript with Node 22. The loopback server uses Python. No build/bundler is needed. Tests use synthetic inline fixtures without calling source systems. See [verification](docs/verification.md), including the outstanding browser check.
 
 ## Documentation
 

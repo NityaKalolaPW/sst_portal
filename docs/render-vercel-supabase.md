@@ -28,7 +28,7 @@ The user explicitly selected the existing Drip_Automation Supabase project (`hrz
 | Vercel | Root repository; vercel.json; Node 22; build `node deployment/vercel/build.cjs`; output dist/ |
 | Vercel secrets | SST_API_ORIGIN (Render HTTPS origin), SST_PROXY_SECRET |
 | Render | render.yaml; Python; install deployment/requirements.txt; Gunicorn start command; free plan explicitly requested in the blueprint |
-| Render secrets | DATABASE_URL (Supabase dashboard pooler string), PUBLIC_APP_ORIGIN (Vercel HTTPS origin), SST_PROXY_SECRET, BOOTSTRAP_ADMIN_TOKEN; optional PGSSLROOTCERT |
+| Render secrets | DATABASE_URL (Supabase dashboard pooler string), PUBLIC_APP_ORIGIN (Vercel HTTPS origin), SST_PROXY_SECRET, GOOGLE_CLIENT_ID, GOOGLE_ADMIN_EMAILS. PGSSLROOTCERT is optional |
 | Supabase | Drip_Automation project hrzdnklcqcbygsvugowk; isolated sst_connect schema; NOLOGIN sst_connect_backend role; runtime login pending |
 
 Use .env.example for names only. Configure real values through each provider's secret settings; never paste database passwords into source. Persistent backend IPv4 connectivity can use the Supabase shared session pooler string from its Connect panel. The adapter disables automatic prepared statements and also supports a transaction pooler when the exact connection contract requires it. SSL certificates and hostnames are verified against the bundled Supabase database CA (deployment/certs/prod-ca-2021.crt), with an optional explicit PGSSLROOTCERT file override. The system public CA bundle alone does not trust the pooler's Supabase certificate chain.

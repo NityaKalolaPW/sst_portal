@@ -62,7 +62,7 @@ async function prepareGoogleSignIn() {
     }
     if (user || version !== signInGeneration) return;
     if (!config.googleEnabled) {
-      status.textContent = 'PW Google sign-in is not configured yet. Ask your workspace administrator to complete Google login setup, or use your private access link.';
+      status.textContent = 'PW Google sign-in is not configured yet. Contact your workspace administrator.';
       return;
     }
     const [flow] = await Promise.all([api('/api/auth/google/start', {}), loadGoogleLibrary()]);
@@ -161,7 +161,7 @@ async function api(path, payload) {
   return data;
 }
 
-function setUser(next) {
+function setUser(next, {deferSignIn=false} = {}) {
   clearTimeout(signInWatchdog);
   clearTimeout(signInExpiry);
   user = next;
@@ -191,8 +191,8 @@ function setUser(next) {
   $('#batch-alerts-list').replaceChildren();
   $('#batch-alerts-status').textContent = '';
   window.dispatchEvent(new CustomEvent('sst:session', {detail:user}));
-  if (user) refreshBatchAlerts();
-  if (!user) prepareGoogleSignIn();
+  if (user && onUpdates()) refreshBatchAlerts();
+  if (!user && !deferSignIn) prepareGoogleSignIn();
 }
 
 function alertValue(value) {
@@ -270,7 +270,10 @@ async function refreshBatchAlerts() {
 $('#batch-alerts-refresh').addEventListener('click',refreshBatchAlerts);
 $('#batch-alerts-previous').addEventListener('click',()=>{batchAlertOffset=Math.max(0,batchAlertOffset-20);refreshBatchAlerts();});
 $('#batch-alerts-next').addEventListener('click',()=>{batchAlertOffset+=20;refreshBatchAlerts();});
-setInterval(()=>{if (!document.hidden && user && batchAlertOffset===0) refreshBatchAlerts();},60000);
+function onUpdates() {
+  return !document.hidden && ['', '#updates'].includes(location.hash);
+}
+setInterval(()=>{if (onUpdates() && user && batchAlertOffset===0) refreshBatchAlerts();},60000);
 
 function renderFeed(data) {
   const signature = JSON.stringify(data.items);
@@ -343,7 +346,7 @@ async function refresh() {
   } catch (error) {
     if (version !== generation) return;
     if (error.status === 401) setUser(null);
-    $('#issue-live').textContent = error.status === 401 ? 'Your session has ended. Open a new workspace access link to sign in.' : 'Updates could not be refreshed. Retrying when connected.';
+    $('#issue-live').textContent = error.status === 401 ? 'Your session has ended. Sign in again with your @pw.live Google account.' : 'Updates could not be refreshed. Retrying when connected.';
   } finally {
     refreshing = false;
     if (user && (refreshQueued || requestedCursor !== cursor || query !== $('#issue-search').value.trim() || unreadOnly !== $('#only-unread').checked)) { refreshQueued = false; refresh(); }
@@ -387,7 +390,7 @@ $('#only-unread').addEventListener('change', () => { cursor = null; lastFeed = '
 $('#older-issues').addEventListener('click', () => { if (!refreshing && nextBefore) { cursor = nextBefore; lastFeed = ''; refresh(); } });
 $('#latest-issues').addEventListener('click', () => { if (!refreshing) { cursor = null; lastFeed = ''; refresh(); } });
 async function resumeWorkspace() {
-  if (user) { refresh(); return; }
+  if (user) { if (onUpdates()) refresh(); return; }
   if (sessionCheckInFlight) return;
   const version = signInGeneration;
   sessionCheckInFlight = true;
@@ -395,33 +398,44 @@ async function resumeWorkspace() {
     const session = await api('/api/session');
     if (session.user && !user && version === signInGeneration) {
       setUser(session.user);
-      await refresh();
+      if (onUpdates()) await refresh();
     }
   } catch { /* The sign-in screen remains available if the service is down. */ }
   finally { sessionCheckInFlight = false; }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeWorkspace(); });
 window.addEventListener('focus', resumeWorkspace);
-setInterval(() => { if (!document.hidden) refresh(); }, 10000);
+window.addEventListener('hashchange', () => {
+  if (user && onUpdates()) {
+    refresh();
+    refreshBatchAlerts();
+  }
+});
+setInterval(() => { if (onUpdates()) refresh(); }, 10000);
 
-const access = location.hash.startsWith('#access=') ? location.hash.slice(8) : null;
+const access = location.hostname === '127.0.0.1' && location.hash.startsWith('#access=') ? location.hash.slice(8) : null;
 const completingLogin = new URLSearchParams(location.search).get('login') === 'complete';
 if (access !== null || completingLogin) history.replaceState(null, '', '/#updates');
 async function recoverCompletedLogin(version) {
-  for (let attempt = 0; attempt < 30 && !user && version === signInGeneration; attempt++) {
-    await new Promise(resolve => setTimeout(resolve, 1000));
+  $('#signin-status').textContent = 'Checking your workspace session…';
+  for (const delay of [250,500,1000,2000,4000]) {
+    await new Promise(resolve => setTimeout(resolve, delay));
     if (user || version !== signInGeneration) return;
     await resumeWorkspace();
+  }
+  if (!user && version === signInGeneration) {
+    $('#signin-status').textContent = 'Google sign-in completed, but the workspace session could not be restored. Retry sign-in from the workspace URL.';
+    $('#retry-signin').hidden = false;
   }
 }
 try {
   const session = access !== null ? await api('/api/access', {token: access}) : await api('/api/session');
-  if (!user) setUser(session.user);
+  if (!user) setUser(session.user,{deferSignIn:completingLogin});
   if (completingLogin && !user) void recoverCompletedLogin(signInGeneration);
-  await refresh();
+  if (onUpdates()) await refresh();
 } catch (error) {
   if (!user) {
-    setUser(null);
+    setUser(null,{deferSignIn:completingLogin});
     $('#issue-live').textContent = access !== null ? error.message : 'Sign-in could not be checked. Please retry.';
     if (completingLogin) void recoverCompletedLogin(signInGeneration);
   }

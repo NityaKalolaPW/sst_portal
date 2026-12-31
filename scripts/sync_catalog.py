@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 from src import public_catalog
-from src.catalog_sync import CatalogStore, connect, load_snapshot
+from src.catalog_sync import CatalogStore, configured_org, configured_project, connect, load_snapshot
 
 
 def write_health_summary(result):
@@ -58,6 +58,8 @@ def main():
     test_status = {}
     stage = 'database_configuration'
     try:
+        configured_org()
+        configured_project()
         if args.write_db:
             dsn = os.environ.get('SST_CATALOG_DATABASE_URL', '')
             if not dsn:
@@ -106,7 +108,6 @@ def main():
         if store:
             stage = 'database_publication'
             summary = store.publish(run_id, batches, summary)
-        public_catalog.report()
         result = {'runId': run_id, 'status': 'success' if store else 'dry_run', **summary, **test_status}
         (folder / 'sync-result.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
         print(json.dumps(result))
@@ -116,6 +117,8 @@ def main():
         # Exception messages/DSNs/source bodies must never reach CI logs.
         detail = str(error)
         safe_reasons = {
+            'Invalid SST_PW_ORG_ID': 'invalid_pw_org_configuration',
+            'Invalid SST_SUPABASE_PROJECT_REF': 'invalid_supabase_project_configuration',
             'Use the dedicated SST runtime connection for the confirmed project': 'runtime_dsn_user_or_project_mismatch',
             'Discovery is incomplete': 'discovery_incomplete',
             'Unexpected source discovery failure; review before publishing': 'new_source_discovery_gap',

@@ -7,39 +7,15 @@ from pathlib import Path
 import sqlite3
 from urllib.parse import urlsplit, parse_qs
 from src.announcements import AnnouncementStore, AccessError
+from src.directory import public_directory
 
 ROOT = Path(__file__).resolve().parent
-STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/announcements.js': ('announcements.js', 'text/javascript'), '/users.js': ('users.js', 'text/javascript'), '/search.mjs': ('search.mjs', 'text/javascript'), '/batch-date.mjs': ('batch-date.mjs', 'text/javascript'), '/batch-display.mjs': ('batch-display.mjs', 'text/javascript'), '/style.css': ('style.css', 'text/css'), '/sst-connect-logo.png': ('sst-connect-logo.png', 'image/png')}
+STATIC = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/announcements.js': ('announcements.js', 'text/javascript'), '/users.js': ('users.js', 'text/javascript'), '/local-users.js': ('local-users.js', 'text/javascript'), '/search.mjs': ('search.mjs', 'text/javascript'), '/batch-date.mjs': ('batch-date.mjs', 'text/javascript'), '/batch-display.mjs': ('batch-display.mjs', 'text/javascript'), '/style.css': ('style.css', 'text/css'), '/sst-connect-logo.png': ('sst-connect-logo.png', 'image/png')}
 
 
 def read_directory(path):
-    if not path.exists():
-        return {'schemaVersion': 1, 'observedAt': None, 'forms': [], 'escalations': [], 'state': 'not_imported'}
-    data = json.loads(path.read_text(encoding='utf-8'))
-    # Allow only directory fields, including inside nested source/contact objects.
-    # Unexpected future fields must never become a client-visible data collection.
-    clean = {'schemaVersion': 1, 'state': 'available', 'observedAt': data['observedAt']}
-    source_fields = ('url', 'spreadsheetId', 'tab', 'row', 'observedAt', 'modifiedAt', 'effectiveAt')
-    common_fields = ('id', 'kind', 'name', 'group', 'status')
-    for kind in ('forms', 'escalations'):
-        clean[kind] = []
-        for record in data[kind]:
-            if record.get('status') != 'source_consistent':
-                continue
-            r = {key: record[key] for key in common_fields if key in record}
-            origin = record.get('source', {})
-            r['source'] = {key: origin[key] for key in source_fields if key in origin}
-            if kind == 'forms':
-                for key in ('filledBy', 'purpose', 'url', 'destinationAccess'):
-                    if key in record:
-                        r[key] = record[key]
-                tracker = record.get('tracker')
-                r['tracker'] = {key: tracker[key] for key in ('title', 'url') if key in tracker} if tracker else None
-            else:
-                r['contacts'] = [{'role': c['role'], 'value': {key: c['value'][key] for key in ('text', 'emails') if key in c['value']} if c['value'] else None} for c in record['contacts']]
-                r['notes'] = record.get('notes', [])
-            clean[kind].append(r)
-    return clean
+    data = json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
+    return public_directory(data)
 
 
 class Handler(BaseHTTPRequestHandler):

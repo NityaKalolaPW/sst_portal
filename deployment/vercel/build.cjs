@@ -9,7 +9,6 @@ for (const entry of fs.readdirSync(output)) {
 }
 for (const file of assets) {
   const source = path.join(root,'src',file), target = path.join(output,file);
-  if(file==='index.html') fs.writeFileSync(target,fs.readFileSync(source,'utf8').replaceAll('Local preview','Private workspace').replaceAll('— local preview','— internal workspace'));
-  else fs.copyFileSync(source,target);
+  fs.copyFileSync(source,target);
 }
 console.log('Prepared frontend assets only. No local records or credentials copied.');

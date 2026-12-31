@@ -7,7 +7,13 @@ import secrets
 import re
 
 from src.announcements import AccessError, digest
-from src.directory import safe_url
+from src.directory import public_directory, safe_url
+
+BATCH_FILTERS = {
+    'exam':("payload->'exam'","payload->'primaryExam'"), 'class':("payload->'class'",),
+    'board':("payload->'board'",), 'language':("payload->'language'",),
+    'mode':("payload->'mode'",), 'status':("payload->'status'",), 'category':("payload->'catalogCategories'",),
+}
 
 
 def catalog_search_phrase(value):
@@ -111,45 +117,23 @@ class PostgresStore:
         with self.connection() as db:
             db.execute('DELETE FROM sst_connect.google_login_flows WHERE binding_hash=%s', (digest(binding),))
 
-    def bootstrap(self, token, expected, name):
-        if not expected or not isinstance(token, str) or not secrets.compare_digest(token, expected):
-            return None
-        session = secrets.token_urlsafe(32)
-        with self.connection() as db:
-            db.execute('SELECT pg_advisory_xact_lock(746383420)')
-            if db.execute('SELECT EXISTS(SELECT 1 FROM sst_connect.users) AS present').fetchone()['present']:
-                return None
-            user = db.execute("INSERT INTO sst_connect.users(name,role) VALUES(%s,'admin') RETURNING id", (name,)).fetchone()['id']
-            db.execute("INSERT INTO sst_connect.sessions VALUES(%s,%s,now()+interval '12 hours')", (digest(session), user))
-        return session
+    @staticmethod
+    def audit(db, event, actor_id=None, subject_id=None):
+        db.execute('INSERT INTO sst_connect.audit_events(event,actor_id,subject_id) VALUES(%s,%s,%s)',
+                   (event,actor_id,subject_id))
 
-    def invite(self, name=None, role=None, user_id=None):
-        if user_id is None and (not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or role not in ('admin', 'agent')):
-            raise ValueError('Provide a display name and a valid role')
-        token = secrets.token_urlsafe(32)
+    def audit_google_denied(self):
         with self.connection() as db:
-            if user_id is None:
-                user = db.execute('INSERT INTO sst_connect.users(name,role) VALUES(%s,%s) RETURNING id', (name.strip(), role)).fetchone()['id']
-            else:
-                if type(user_id) is not int or not db.execute('SELECT id FROM sst_connect.users WHERE id=%s AND active', (user_id,)).fetchone():
-                    raise ValueError('Active user was not found')
-                user = user_id
-                db.execute('DELETE FROM sst_connect.invites WHERE user_id=%s', (user,))
-            db.execute("INSERT INTO sst_connect.invites VALUES(%s,%s,now()+interval '24 hours')", (digest(token), user))
-        return token
+            self.audit(db,'google_login_denied')
 
-    def redeem(self, token):
-        if not isinstance(token, str) or not 20 <= len(token) <= 200:
-            raise AccessError('Access link is invalid or expired')
-        session = secrets.token_urlsafe(32)
+    def cleanup_expired(self):
+        """Delete expired credentials under the dedicated SST maintenance role."""
         with self.connection() as db:
-            invite = db.execute('''DELETE FROM sst_connect.invites i USING sst_connect.users u
-                WHERE i.token_hash=%s AND i.expires_at>now() AND u.id=i.user_id AND u.active
-                RETURNING i.user_id''', (digest(token),)).fetchone()
-            if not invite:
-                raise AccessError('Access link is invalid, expired or already used')
-            db.execute("INSERT INTO sst_connect.sessions VALUES(%s,%s,now()+interval '12 hours')", (digest(session), invite['user_id']))
-        return session
+            return {
+                'sessions':db.execute('DELETE FROM sst_connect.sessions WHERE expires_at<=now()').rowcount,
+                'googleFlows':db.execute('DELETE FROM sst_connect.google_login_flows WHERE expires_at<=now()').rowcount,
+                'invites':db.execute('DELETE FROM sst_connect.invites WHERE expires_at<=now()').rowcount,
+            }
 
     def logout(self, token):
         if token:
@@ -170,16 +154,19 @@ class PostgresStore:
         if type(user_id) is not int or type(active) is not bool:
             raise ValueError('Invalid access change')
         with self.connection() as db:
-            target = db.execute('''SELECT CASE WHEN g.google_sub IS NULL THEN u.role
+            target = db.execute('''SELECT u.active,CASE WHEN g.google_sub IS NULL THEN u.role
                 WHEN g.email=ANY(%s::text[]) THEN 'admin' ELSE 'agent' END AS role
                 FROM sst_connect.users u LEFT JOIN sst_connect.google_identities g ON g.user_id=u.id
                 WHERE u.id=%s FOR UPDATE OF u''', (self.google_admin_emails, user_id)).fetchone()
             if not target or target['role'] != 'agent':
                 raise ValueError('Only agent access can be changed here')
+            if target['active'] == active:
+                return
             db.execute('UPDATE sst_connect.users SET active=%s WHERE id=%s', (active, user_id))
             if not active:
                 db.execute('DELETE FROM sst_connect.sessions WHERE user_id=%s', (user_id,))
                 db.execute('DELETE FROM sst_connect.invites WHERE user_id=%s', (user_id,))
+            self.audit(db,'user_restored' if active else 'user_deactivated',actor['id'],user_id)
 
     def publish(self, token, title, body, source_url, request_key):
         user = self.user(token)
@@ -195,9 +182,12 @@ class PostgresStore:
             raise ValueError('Publication identifier is missing')
         title, body, source_url = title.strip(), body.strip(), source_url.strip() if source_url else None
         with self.connection() as db:
-            db.execute('''INSERT INTO sst_connect.issues(title,body,source_url,author_id,request_key)
-                VALUES(%s,%s,%s,%s,%s) ON CONFLICT(author_id,request_key) DO NOTHING''',
-                       (title, body, source_url, user['id'], request_key))
+            inserted = db.execute('''INSERT INTO sst_connect.issues(title,body,source_url,author_id,request_key)
+                VALUES(%s,%s,%s,%s,%s) ON CONFLICT(author_id,request_key) DO NOTHING RETURNING id''',
+                       (title, body, source_url, user['id'], request_key)).fetchone()
+            if inserted:
+                self.audit(db,'issue_published',user['id'],inserted['id'])
+                return inserted['id']
             row = db.execute('SELECT id,title,body,source_url FROM sst_connect.issues WHERE author_id=%s AND request_key=%s',
                              (user['id'], request_key)).fetchone()
             if (row['title'], row['body'], row['source_url']) != (title, body, source_url):
@@ -247,9 +237,9 @@ class PostgresStore:
     def directory(self):
         with self.connection() as db:
             row = db.execute('SELECT payload FROM sst_connect.directory WHERE id=1').fetchone()
-            return row['payload'] if row else {'schemaVersion':1,'state':'not_imported','observedAt':None,'forms':[],'escalations':[]}
+            return public_directory(row['payload'] if row else None)
 
-    def catalog_batches(self, query='', offset=0, limit=50):
+    def catalog_batches(self, query='', offset=0, limit=50, *, filters=None):
         if not isinstance(query, str) or len(query) > 120:
             raise ValueError('Batch search is too long')
         if type(offset) is not int or not 0 <= offset <= 1000000:
@@ -257,65 +247,83 @@ class PostgresStore:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError('Invalid batch page size')
         phrase = catalog_search_phrase(query)
-        where = "last_seen_run=(SELECT id FROM sst_connect.catalog_sync_runs WHERE status='success' ORDER BY finished_at DESC LIMIT 1)"
+        where = 'last_seen_run=%s'
         params = []
         if phrase:
-            where += """ AND EXISTS (
-                SELECT 1 FROM unnest(ARRAY[batch_id,name,payload->>'batchName',
-                    payload->>'primaryExam',payload->>'exam',concat('class ',payload->>'class'),
-                    payload->>'language',payload->>'mode',payload->>'board']) AS field(value)
-                WHERE strpos(' ' || trim(regexp_replace(lower(field.value), '[^[:alnum:]]+', ' ', 'g')) || ' ', %s)>0
-            )"""
-            params.append(f' {phrase} ')
+            where += " AND search_document @@ phraseto_tsquery('simple',%s)"
+            params.append(phrase)
         elif query.strip():
             where += ' AND FALSE'
+        for key,value in (filters or {}).items():
+            if key not in BATCH_FILTERS or not isinstance(value,str) or not 0 < len(value.strip()) <= 120:
+                raise ValueError('Unsupported catalog filter')
+            value = value.strip().lower()
+            if key == 'class':
+                value = re.sub(r'^class\s+', '', value)
+            clauses = []
+            for field in BATCH_FILTERS[key]:
+                array = f"CASE WHEN jsonb_typeof({field})='array' THEN {field} ELSE jsonb_build_array({field}) END"
+                clause = "lower(trim(filter.value))"
+                if key == 'class':
+                    clause = f"regexp_replace({clause},'^class[[:space:]]+','')"
+                clauses.append(f"EXISTS (SELECT 1 FROM jsonb_array_elements_text({array}) AS filter(value) WHERE {clause}=%s)")
+                params.append(value)
+            where += ' AND (' + ' OR '.join(clauses) + ')'
         with self.connection() as db:
+            observed = db.execute("""SELECT id FROM sst_connect.catalog_sync_runs WHERE status='success'
+                ORDER BY finished_at DESC LIMIT 1""").fetchone()
+            if not observed:
+                latest = db.execute('SELECT status FROM sst_connect.catalog_sync_runs ORDER BY started_at DESC LIMIT 1').fetchone()
+                state = 'unavailable' if latest and latest['status']=='failed' else 'loading' if latest else 'not_imported'
+                return {'items':[],'total':0,'offset':offset,'limit':limit,'hasSnapshot':False,'state':state}
+            params.insert(0,observed['id'])
             total=db.execute(f'SELECT count(*) AS count FROM sst_connect.catalog_batches WHERE {where}',params).fetchone()['count']
             rows=db.execute(f'''SELECT batch_id AS "batchId",name,payload->>'status' AS status,payload->'exam' AS exam,
                 payload->>'primaryExam' AS "primaryExam",payload->>'class' AS class,
                 payload->>'language' AS language,payload->>'mode' AS mode,
                 payload->'fee' AS fee,payload->>'startDate' AS "startDate",
                 payload->>'endDate' AS "endDate",payload->>'registrationEndDate' AS "registrationEndDate",
-                payload->>'isTestingBatch' AS "isTestingBatch",payload->'catalogCategories' AS categories,
+                payload->'isTestingBatch' AS "isTestingBatch",payload->>'batchCode' AS "batchCode",
+                payload->>'type' AS type,payload->'catalogCategories' AS categories,
                 payload->>'sourceUrl' AS "sourceUrl",payload->>'sourceObservedAt' AS "sourceObservedAt"
                 FROM sst_connect.catalog_batches WHERE {where} ORDER BY lower(name),batch_id LIMIT %s OFFSET %s''',
                 [*params,limit,offset]).fetchall()
-        return {'items':rows,'total':total,'offset':offset,'limit':limit}
+        return {'items':rows,'total':total,'offset':offset,'limit':limit,'hasSnapshot':True}
 
     def catalog_test_series(self, query=''):
         if not isinstance(query, str) or len(query) > 120:
             raise ValueError('Test series search is too long')
         with self.connection() as db:
-            row = db.execute("""SELECT summary->'testSeriesSnapshot' AS snapshot,
-                (SELECT summary->'testSeriesSnapshot'->>'status'
-                 FROM sst_connect.catalog_sync_runs WHERE summary ? 'testSeriesSnapshot'
-                 ORDER BY started_at DESC LIMIT 1) AS latest_status
-                FROM sst_connect.catalog_sync_runs
-                WHERE summary->'testSeriesSnapshot'->>'status'='ok'
-                ORDER BY started_at DESC LIMIT 1""").fetchone()
-        if not row:
-            return {'items': [], 'observedAt': None}
-        snapshot = row['snapshot']
-        phrase = catalog_search_phrase(query)
-        items = snapshot['items']
-        if query.strip():
-            items = [item for item in items if phrase and any(
-                f' {phrase} ' in f' {catalog_search_phrase(field)} '
-                for field in [item['name'], *item['categories'],
-                              ' '.join(filter(None, (item.get('exam'),item.get('audience')))),
-                              ' '.join(filter(None, (item.get('audience'),item.get('exam')))),
-                              item.get('audience') or '']
-            )]
-        urls = {item.get(field) for item in items for field in ('sourceUrl','overviewUrl')} - {None}
-        details = {url:detail for url, detail in snapshot.get('pageDetails',{}).items() if url in urls}
-        return {'items':items,'pageDetails':details,'observedAt':snapshot['observedAt'],
-                'stale':row.get('latest_status') == 'unavailable'}
+            row = db.execute("""SELECT t.run_id,t.observed_at,
+                t.run_id<>(SELECT id FROM sst_connect.catalog_sync_runs ORDER BY started_at DESC LIMIT 1) AS stale
+                FROM sst_connect.test_series_runs t JOIN sst_connect.catalog_sync_runs r ON r.id=t.run_id
+                WHERE t.status='ok' AND r.status='success' ORDER BY t.observed_at DESC LIMIT 1""").fetchone()
+            if not row:
+                attempt = db.execute('SELECT EXISTS(SELECT 1 FROM sst_connect.test_series_runs) AS present').fetchone()
+                return {'items':[],'observedAt':None,'state':'unavailable' if attempt['present'] else 'not_imported'}
+            items = [item['payload'] for item in db.execute('''SELECT payload FROM sst_connect.test_series_items
+                WHERE run_id=%s ORDER BY position''', (row['run_id'],)).fetchall()]
+            phrase = catalog_search_phrase(query)
+            if query.strip():
+                items = [item for item in items if phrase and any(
+                    f' {phrase} ' in f' {catalog_search_phrase(field)} '
+                    for field in [item['name'], *item['categories'],
+                                  ' '.join(filter(None, (item.get('exam'),item.get('audience')))),
+                                  ' '.join(filter(None, (item.get('audience'),item.get('exam')))),
+                                  item.get('audience') or '']
+                )]
+            urls = {item.get(field) for item in items for field in ('sourceUrl','overviewUrl')} - {None}
+            details = {page['source_url']:page['payload'] for page in db.execute('''SELECT source_url,payload
+                FROM sst_connect.test_series_pages WHERE run_id=%s AND source_url=ANY(%s)''',
+                (row['run_id'],list(urls))).fetchall()} if urls else {}
+        return {'items':items,'pageDetails':details,'observedAt':row['observed_at'].isoformat(),'stale':row['stale']}
 
     def catalog_batch_detail(self, batch_id):
         if not isinstance(batch_id, str) or not re.fullmatch(r'[0-9a-f]{24}', batch_id):
             raise ValueError('Invalid batch ID')
         with self.connection() as db:
-            return db.execute('''SELECT batch_id AS "batchId",name,
+            return db.execute('''SELECT batch_id AS "batchId",name,payload->'isTestingBatch' AS "isTestingBatch",
+                payload->>'batchCode' AS "batchCode",payload->>'type' AS type,payload->>'status' AS status,
                 payload->'planSnapshot' AS "planSnapshot", payload->'detailSnapshot' AS "detailSnapshot", payload->'freeContentSnapshot' AS "freeContentSnapshot", payload->>'description' AS description,
                 payload->>'shortDescription' AS "shortDescription", payload->>'sourceUrl' AS "sourceUrl",
                 payload->>'sourceObservedAt' AS "sourceObservedAt", changed_at AS "changedAt"
@@ -336,10 +344,11 @@ class PostgresStore:
                     JOIN sst_connect.catalog_sync_runs r ON r.id=a.run_id AND r.status='success'
                     UNION ALL
                     SELECT NULL, alert->>'name',alert->>'kind',alert->'changes',
-                           (r.summary->'testSeriesSnapshot'->>'observedAt')::timestamptz,alert->>'sourceUrl',
-                           r.summary->'testSeriesSnapshot'->>'baselineAt','testSeries',alert->>'key'
-                    FROM sst_connect.catalog_sync_runs r
-                    CROSS JOIN LATERAL jsonb_array_elements(r.summary->'testSeriesSnapshot'->'alerts') AS alerts(alert)
+                           t.observed_at,alert->>'sourceUrl',t.baseline_at::text,'testSeries',alert->>'key'
+                    FROM sst_connect.test_series_runs t
+                    JOIN sst_connect.catalog_sync_runs r ON r.id=t.run_id AND r.status='success'
+                    CROSS JOIN LATERAL jsonb_array_elements(t.alerts) AS alerts(alert)
+                    WHERE t.status='ok'
                 ) AS changes_feed
                 ORDER BY "createdAt" DESC,"catalogType",sort_key LIMIT %s OFFSET %s''', (limit+1,offset)).fetchall()
         items=rows[:limit]
@@ -349,7 +358,7 @@ class PostgresStore:
 
     def catalog_status(self):
         with self.connection() as db:
-            latest=db.execute('''SELECT status,started_at,finished_at,error_code,summary
+            latest=db.execute('''SELECT status,started_at,finished_at,error_code
                 FROM sst_connect.catalog_sync_runs ORDER BY started_at DESC LIMIT 1''').fetchone()
             success=db.execute('''SELECT finished_at,summary - 'testSeriesSnapshot' AS summary FROM sst_connect.catalog_sync_runs
                 WHERE status='success' ORDER BY finished_at DESC LIMIT 1''').fetchone()

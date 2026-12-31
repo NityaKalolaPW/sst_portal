@@ -2,41 +2,68 @@
 from http import HTTPStatus
 from http.cookies import SimpleCookie, CookieError
 import json
+import logging
 import os
 import secrets
+from threading import Lock
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 from src.announcements import AccessError
+from src.directory import public_directory
+from deployment.google_login import GoogleDomainDenied, GoogleLogin
+
+
+LOG = logging.getLogger(__name__)
+ROUTES = frozenset({
+    '/healthz', '/api/auth/config', '/api/auth/google/start', '/api/auth/google/complete',
+    '/api/session', '/api/logout', '/api/directory', '/api/batches', '/api/batches/detail',
+    '/api/test-series', '/api/catalog/status', '/api/catalog/alerts', '/api/issues', '/api/issues/read',
+    '/api/users', '/api/users/status',
+})
+SESSION_FLAGS = 'Path=/; HttpOnly; Secure; SameSite=Lax'
+
+
+def log_event(env, request_id, status, event, exception=None):
+    method, route = env.get('REQUEST_METHOD'), env.get('PATH_INFO')
+    LOG.warning('%s', json.dumps({
+        'event':event, 'requestId':request_id,
+        'method':method if method in ('GET','POST','HEAD','OPTIONS') else 'other',
+        'route':route if route in ROUTES else 'unmatched',
+        'status':status, 'exception':type(exception).__name__ if exception else None,
+    }))
 
 
 class Api:
-    def __init__(self, store, public_origin, proxy_secret, bootstrap_token='', admin_name='Workspace admin', google_login=None):
+    def __init__(self, store, public_origin, proxy_secret, google_login=None):
         parsed = urlsplit(public_origin)
         if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.path not in ('','/') or parsed.query or parsed.fragment:
             raise ValueError('PUBLIC_APP_ORIGIN must be the exact HTTPS Vercel origin')
         if not isinstance(proxy_secret, str) or len(proxy_secret) < 32:
             raise ValueError('SST_PROXY_SECRET must be at least 32 characters')
-        if bootstrap_token and len(bootstrap_token) < 32:
-            raise ValueError('BOOTSTRAP_ADMIN_TOKEN must be at least 32 characters')
         self.store, self.origin, self.proxy_secret = store, public_origin.rstrip('/'), proxy_secret
-        self.bootstrap_token, self.admin_name = bootstrap_token, admin_name
         self.google_login = google_login
 
     def __call__(self, env, start_response):
         headers = [('Content-Type','application/json; charset=utf-8'),('Cache-Control','no-store'),
                    ('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer')]
-        status, result = 200, None
+        request_id = uuid4().hex
+        headers.append(('X-Request-Id', request_id))
         path, method = env.get('PATH_INFO',''), env.get('REQUEST_METHOD','GET')
-        def finish(code, body):
+        def finish(code, body, exception=None, event='request_failed'):
+            if code >= 400 or exception:
+                log_event(env, request_id, code, event, exception)
             data = json.dumps(body,ensure_ascii=False).encode('utf-8')
             start_response(f'{code} {HTTPStatus(code).phrase}',headers+[('Content-Length',str(len(data)))])
             return [data]
         if path=='/healthz' and method=='GET':
             return finish(200,{'ok':True})
-        if not secrets.compare_digest(env.get('HTTP_X_SST_PROXY_SECRET',''),self.proxy_secret):
+        if not secrets.compare_digest(env.get('HTTP_X_SST_PROXY_SECRET','').encode(),self.proxy_secret.encode()):
             return finish(403,{'error':'Access through the workspace URL is required'})
         if method not in ('GET','POST'):
             return finish(405,{'error':'Method not supported'})
+        if path not in ROUTES:
+            return finish(404,{'error':'Not found'})
         try:
             jar=SimpleCookie(env.get('HTTP_COOKIE',''))
             token=jar['__Host-sst_session'].value if '__Host-sst_session' in jar else None
@@ -58,7 +85,7 @@ class Api:
                     if set(form)!={'credential'} or len(form['credential'])!=1:
                         raise ValueError('Invalid sign-in form')
                     payload={'credential':form['credential'][0]}
-                elif content_type=='application/json':
+                elif path != '/api/auth/google/complete' and content_type=='application/json':
                     payload=json.loads(raw_body)
                 else:
                     return finish(415,{'error':'JSON request required'})
@@ -67,7 +94,7 @@ class Api:
             if path=='/api/auth/config' and method=='GET':
                 return finish(200,{'googleEnabled':self.google_login is not None,
                     'googleClientId':self.google_login.client_id if self.google_login else None,'domain':'pw.live'})
-            if path in ('/api/auth/google/start','/api/auth/google','/api/auth/google/complete') and method=='POST':
+            if path in ('/api/auth/google/start','/api/auth/google/complete') and method=='POST':
                 if not self.google_login:
                     return finish(503,{'error':'PW Google sign-in is not configured. Contact your workspace administrator.'})
                 if path.endswith('/start'):
@@ -75,54 +102,45 @@ class Api:
                     headers.append(('Set-Cookie',f'__Host-sst_google={binding}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=600'))
                     return finish(200,{'nonce':nonce})
                 if not google_binding:
-                    return finish(401,{'error':'Sign-in expired. Please try again.'})
+                    self.record_google_denial(env, request_id)
+                    headers.append(('Location','/?error=SignInFailed'))
+                    return finish(303,{'ok':False}, AccessError(), 'google_login_denied')
                 try:
                     identity=self.google_login.identity(payload.get('credential'))
                     session=self.store.google_login(google_binding,identity)
                 except AccessError as error:
                     self.store.discard_google_login(google_binding)
+                    self.record_google_denial(env, request_id)
                     headers.append(('Set-Cookie','__Host-sst_google=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'))
-                    if path.endswith('/complete'):
-                        location='/?error=DomainNotAllowed' if str(error)=='Only @pw.live Google accounts are allowed to sign in.' else '/?error=SignInFailed'
-                        headers.append(('Location',location))
-                        return finish(303,{'ok':False})
-                    raise
+                    location='/?error=DomainNotAllowed' if isinstance(error, GoogleDomainDenied) else '/?error=SignInFailed'
+                    headers.append(('Location',location))
+                    return finish(303,{'ok':False},error,'google_login_denied')
                 # The login challenge is one-time and its database row has just
                 # been consumed. Let this short-lived browser cookie expire
                 # naturally so the proxy only has to forward the session cookie.
                 # Some serverless fetch runtimes combine multiple Set-Cookie
                 # headers, which can make browsers reject the session cookie.
-                headers.append(('Set-Cookie',f'__Host-sst_session={session}; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=43200'))
-                if path.endswith('/complete'):
-                    headers.append(('Location','/?login=complete#updates'))
-                    return finish(303,{'ok':True})
-                return finish(200,{'user':self.store.user(session)})
+                headers.append(('Set-Cookie',f'__Host-sst_session={session}; {SESSION_FLAGS}; Max-Age=43200'))
+                headers.append(('Location','/?login=complete#updates'))
+                return finish(303,{'ok':True})
             if path=='/api/session' and method=='GET':
                 # This boolean helps distinguish a browser cookie-delivery
                 # problem from a token/session lookup problem without exposing
                 # the bearer value or any account data.
                 return finish(200,{'user':self.store.user(token),'sessionCookiePresent':bool(token)})
-            if path=='/api/access' and method=='POST':
-                if self.google_login:
-                    return finish(403,{'error':'Only @pw.live Google accounts are allowed to sign in.'})
-                access=payload.get('token')
-                session=self.store.bootstrap(access,self.bootstrap_token,self.admin_name) if self.bootstrap_token else None
-                if not session:
-                    session=self.store.redeem(access)
-                headers.append(('Set-Cookie',f'__Host-sst_session={session}; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=43200'))
-                return finish(200,{'user':self.store.user(session)})
             if path=='/api/logout' and method=='POST':
                 self.store.logout(token)
-                headers.append(('Set-Cookie','__Host-sst_session=; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=0'))
+                headers.append(('Set-Cookie',f'__Host-sst_session=; {SESSION_FLAGS}; Max-Age=0'))
                 return finish(200,{'ok':True})
             user=self.store.user(token)
             if not user:
                 return finish(401,{'error':'Sign in to continue'})
             if path=='/api/directory' and method=='GET':
-                return finish(200,self.store.directory())
+                return finish(200,public_directory(self.store.directory()))
             if path=='/api/batches' and method=='GET':
-                query=parse_qs(env.get('QUERY_STRING',''))
-                return finish(200,self.store.catalog_batches(query.get('q',[''])[0],int(query.get('offset',['0'])[0])))
+                query=parse_qs(env.get('QUERY_STRING',''),max_num_fields=12)
+                filters={key:values[0] for key,values in query.items() if key not in ('q','offset','path')}
+                return finish(200,self.store.catalog_batches(query.get('q',[''])[0],int(query.get('offset',['0'])[0]),filters=filters))
             if path=='/api/test-series' and method=='GET':
                 query=parse_qs(env.get('QUERY_STRING',''))
                 return finish(200,self.store.catalog_test_series(query.get('q',[''])[0]))
@@ -154,20 +172,6 @@ class Api:
                 if user['role']!='admin':
                     return finish(403,{'error':'Administrator access required'})
                 return finish(200,{'users':self.store.users(),'googleLoginEnabled':self.google_login is not None})
-            if path=='/api/users/access' and method=='POST':
-                if user['role']!='admin':
-                    return finish(403,{'error':'Administrator access required'})
-                if self.google_login:
-                    return finish(403,{'error':'Agents must sign in with their verified @pw.live Google account.'})
-                target=payload.get('userId')
-                if target is not None:
-                    known=next((u for u in self.store.users() if u['id']==target),None)
-                    if type(target) is not int or not known or known['role']!='agent':
-                        raise ValueError('Choose an agent account')
-                    invitation=self.store.invite(user_id=target)
-                else:
-                    invitation=self.store.invite(payload.get('name'),'agent')
-                return finish(201,{'accessUrl':self.origin+'/#access='+invitation})
             if path=='/api/users/status' and method=='POST':
                 if user['role']!='admin':
                     return finish(403,{'error':'Administrator access required'})
@@ -175,33 +179,45 @@ class Api:
                 return finish(200,{'ok':True})
             return finish(404,{'error':'Not found'})
         except AccessError as error:
-            return finish(401,{'error':str(error)})
-        except (ValueError,TypeError,OverflowError):
-            return finish(400,{'error':'Invalid request data'})
-        except Exception:
+            return finish(401,{'error':'Workspace access could not be verified'},error)
+        except (ValueError,TypeError,OverflowError) as error:
+            return finish(400,{'error':'Invalid request data'},error)
+        except Exception as error:
             # Database credentials, SQL and issue contents never enter public errors.
-            return finish(503,{'error':'Workspace service is temporarily unavailable. Please retry.'})
+            return finish(503,{'error':'Workspace service is temporarily unavailable. Please retry.'},error)
+
+    def record_google_denial(self, env, request_id):
+        try:
+            self.store.audit_google_denied()
+        except Exception as error:
+            log_event(env, request_id, 503, 'audit_write_failed', error)
 
 
 _application=None
+_application_lock=Lock()
+
+
 def application(env,start_response):
     global _application
     if _application is None:
-        from deployment.postgres_store import PostgresStore
-        origin=os.environ.get('PUBLIC_APP_ORIGIN','')
-        secret=os.environ.get('SST_PROXY_SECRET','')
-        dsn=os.environ.get('DATABASE_URL','')
-        if not origin or not secret or not dsn:
-            start_response('503 Service Unavailable',[('Content-Type','application/json'),('Cache-Control','no-store')])
-            return [b'{"error":"Deployment configuration is incomplete"}']
-        from deployment.google_login import GoogleLogin
-        client_id=os.environ.get('GOOGLE_CLIENT_ID','').strip()
-        admins=os.environ.get('GOOGLE_ADMIN_EMAILS','')
-        try:
-            google=GoogleLogin(client_id,admins) if client_id else None
-        except ValueError:
-            start_response('503 Service Unavailable',[('Content-Type','application/json'),('Cache-Control','no-store')])
-            return [b'{"error":"Google login configuration is incomplete. Check GOOGLE_CLIENT_ID and GOOGLE_ADMIN_EMAILS on Render."}']
-        store=PostgresStore(dsn,google_admin_emails=google.admin_emails if google else ())
-        _application=Api(store,origin,secret,os.environ.get('BOOTSTRAP_ADMIN_TOKEN',''),os.environ.get('BOOTSTRAP_ADMIN_NAME','Workspace admin'),google_login=google)
+        with _application_lock:
+            if _application is None:
+                try:
+                    from deployment.postgres_store import PostgresStore
+                    origin = os.environ.get('PUBLIC_APP_ORIGIN','')
+                    secret = os.environ.get('SST_PROXY_SECRET','')
+                    dsn = os.environ.get('DATABASE_URL','')
+                    if not dsn:
+                        raise ValueError('Missing database configuration')
+                    google = GoogleLogin(os.environ.get('GOOGLE_CLIENT_ID','').strip(),
+                                         os.environ.get('GOOGLE_ADMIN_EMAILS',''))
+                    app = Api(None, origin, secret, google_login=google)
+                    app.store = PostgresStore(dsn, google_admin_emails=google.admin_emails)
+                    _application = app
+                except Exception as error:
+                    request_id = uuid4().hex
+                    log_event(env, request_id, 503, 'startup_failed', error)
+                    start_response('503 Service Unavailable', [('Content-Type','application/json'),
+                                   ('Cache-Control','no-store'), ('X-Request-Id',request_id)])
+                    return [b'{"error":"Workspace service is temporarily unavailable. Please retry."}']
     return _application(env,start_response)
