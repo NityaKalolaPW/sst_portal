@@ -23,7 +23,7 @@ Migration `sst_connect_public_catalog_sync` was applied on 24 December 2026. The
 
 ## Enable the repository scheduler
 
-The `.github/workflows/catalog-sync.yml` workflow is scheduled for 02:15 IST daily (`Asia/Kolkata`). A scheduled job that starts outside 02:15–03:59 IST skips the crawl and records a notice in the job log. The next scheduled attempt is the following night. Manual **Run workflow** is available at any time. Both triggers require the repository Actions variable `SST_CATALOG_SYNC_ENABLED` to be exactly `true`.
+The `.github/workflows/catalog-sync.yml` workflow has a daily 02:15 IST slot and a 04:15 IST recovery slot. A scheduled run skips collection when today's batch and Test Series refresh has already succeeded. Queued runs can still start before 07:00 IST. A later run without a completed refresh fails visibly with `scheduled_window_missed`. A run that publishes batches but fails to refresh Test Series preserves the batch update and reports a partial failure so the recovery slot can retry. Manual **Run workflow** always attempts a refresh and is available at any time. Both triggers require `SST_CATALOG_SYNC_ENABLED=true`.
 
 1. Add Actions secret `SST_CATALOG_DATABASE_URL` using the existing dedicated SST runtime DSN.
 2. Check the repository/account Actions allowance and spending limit; this implementation does not guarantee free hosting or runner usage. Keep paid spending disabled if a zero-cost limit is required.

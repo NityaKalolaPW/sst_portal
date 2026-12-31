@@ -265,6 +265,15 @@ class CatalogStore:
     def __init__(self, db):
         self.db = db
 
+    def daily_refresh_complete(self, day_start, day_end):
+        with self.db.transaction():
+            self.db.execute('SET LOCAL ROLE sst_connect_backend')
+            return self.db.execute("""SELECT EXISTS (
+                SELECT 1 FROM sst_connect.catalog_sync_runs
+                WHERE status='success' AND started_at >= %s AND finished_at < %s
+                  AND coalesce(summary->>'testSeriesStatus', summary->'testSeriesSnapshot'->>'status') = 'ok'
+            )""", (day_start, day_end)).fetchone()[0]
+
     def start(self, run_id):
         with self.db.transaction():
             self.db.execute('SET LOCAL ROLE sst_connect_backend')
