@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 from src import public_catalog
-from src.catalog_schedule import scheduled_refresh
+from src.catalog_schedule import refreshed_today
 from src.catalog_sync import CatalogStore, configured_org, configured_project, connect, load_snapshot
 
 
@@ -46,7 +46,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--write-db', action='store_true')
     mode.add_argument('--validate-only', type=Path, metavar='EXISTING_SNAPSHOT')
-    parser.add_argument('--scheduled', action='store_true', help='Skip a completed daily refresh and enforce the scheduled start window')
+    parser.add_argument('--scheduled', action='store_true', help='Skip collection if today already has a successful batch and Test Series refresh')
     args = parser.parse_args()
     if args.scheduled and not args.write_db:
         parser.error('--scheduled requires --write-db')
@@ -69,16 +69,10 @@ def main():
             if not dsn:
                 raise RuntimeError('secret_missing')
             db = connect(dsn); store = CatalogStore(db)
-            if args.scheduled:
-                decision = scheduled_refresh(store, datetime.now(timezone.utc))
-                if decision == 'already_fresh':
-                    print('::notice::Batch and Test Series refresh already completed today (IST).')
-                    write_health_summary({'status':'already_fresh', 'testSeriesStatus':'ok'})
-                    return 0
-                if decision == 'outside_window':
-                    print('::error::Scheduled start missed 02:15–07:00 IST and no complete refresh exists today.')
-                    write_health_summary({'status':'failed', 'errorCode':'scheduled_window_missed'})
-                    return 1
+            if args.scheduled and refreshed_today(store, datetime.now(timezone.utc)):
+                print('::notice::Batch and Test Series refresh already completed today (IST).')
+                write_health_summary({'status':'already_fresh', 'testSeriesStatus':'ok'})
+                return 0
             store.start(run_id); started = True
         stage = 'public_catalog_discovery'
         public_catalog.configure(folder)

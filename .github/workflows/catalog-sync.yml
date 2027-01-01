@@ -4,6 +4,11 @@ on:
     - cron: '45 20 * * *' # 02:15 IST
     - cron: '45 22 * * *' # 04:15 IST recovery slot
   workflow_dispatch:
+    inputs:
+      catch_up:
+        description: Refresh only if today's batch and Test Series data is missing
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -29,10 +34,11 @@ jobs:
           SST_CATALOG_DATABASE_URL: ${{ secrets.SST_CATALOG_DATABASE_URL }}
           SST_SUPABASE_PROJECT_REF: ${{ vars.SST_SUPABASE_PROJECT_REF }}
           SST_PW_ORG_ID: ${{ vars.SST_PW_ORG_ID }}
+          SST_CATALOG_CATCH_UP: ${{ inputs.catch_up }}
         shell: bash
         run: |
           args=(--write-db)
-          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" || "$SST_CATALOG_CATCH_UP" == "true" ]]; then
             args+=(--scheduled)
           fi
           python scripts/sync_catalog.py "${args[@]}"
